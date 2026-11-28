@@ -269,7 +269,7 @@ Phases 0–1 deliver the most. 2 is what makes it worth using in 3D.
   rectangle, circle and 3-point arc tools; snap engine (endpoint, midpoint,
   centre, quadrant, intersection, on-curve, grid, angle); live read-outs;
   keypad "Set size".
-- **Phase 2 — mostly done.** Plane from point / line / rectangle edge (cycles
+- **Phase 2 — done.** Plane from point / line / rectangle edge (cycles
   stand-up → flat → cross-section) / shape / 3 points, offset by drag or value,
   rotate in steps, saved planes, look-at-plane, orthographic toggle,
   cross-plane snapping (on-plane points and projections), finger gestures and
