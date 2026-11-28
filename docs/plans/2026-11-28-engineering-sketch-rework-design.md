@@ -253,14 +253,28 @@ Each phase leaves the app usable and deployable.
 
 Phases 0–1 deliver the most. 2 is what makes it worth using in 3D.
 
-## Open decisions
+## Decisions (2026-11-28)
 
-1. **Default pen behaviour:** smart recognition always on (with a "keep
-   freehand" chip), or freehand by default with hold-to-snap only?
-   *Recommendation: recognition on, as it fits the "engineers, not artists"
-   goal.*
-2. **TypeScript** for the rewrite? *Recommendation: yes.*
-3. **Units:** mm default with a set grid step (e.g. 5 mm)?
-4. **Backward compatibility:** migrate old saves (planned) or start fresh?
-5. **Main CAD target** (Fusion / FreeCAD / SolidWorks / Onshape), so DXF
-   output can be tested against it.
+1. Smart recognition is **on** by default, with a "Keep freehand" chip.
+2. Rewrite in **TypeScript**.
+3. Units: **millimetres**, 10 mm default grid step.
+4. **No migration** of old (v1) saves; the v2 format starts fresh.
+5. A specific CAD target is **out of scope for now**.
+
+## Status
+
+- **Phase 0 — done.** Document model, commands/undo, tool framework, input
+  router, `Line2` rendering, v2 format, Vitest.
+- **Phase 1 — done.** Smart pen with recognition and hold-to-snap; line,
+  rectangle, circle and 3-point arc tools; snap engine (endpoint, midpoint,
+  centre, quadrant, intersection, on-curve, grid, angle); live read-outs;
+  keypad "Set size".
+- **Phase 2 — mostly done.** Plane from point / line / rectangle edge (cycles
+  stand-up → flat → cross-section) / shape / 3 points, offset by drag or value,
+  rotate in steps, saved planes, look-at-plane, orthographic toggle,
+  cross-plane snapping (on-plane points and projections), finger gestures and
+  palm rejection.
+- **Phase 3 — started.** Alignment, parallel and perpendicular inference, and
+  numeric entry are in. Still to do: select and edit with handles, trim,
+  fillet, mirror/array.
+- **Phases 4–5 — not started.**

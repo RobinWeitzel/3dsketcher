@@ -1,15 +1,20 @@
 {
-  "name": "3d_sketcher_ng",
+  "name": "3dsketcher",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host",
-    "build": "vite build",
-    "preview": "vite preview"
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc"
   },
   "devDependencies": {
-    "vite": "^8.0.0"
+    "@types/three": "^0.183.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.0.0",
+    "vitest": "^3.2.7"
   },
   "dependencies": {
     "lucide": "^1.7.0",

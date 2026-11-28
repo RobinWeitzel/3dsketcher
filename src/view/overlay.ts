@@ -1,0 +1,104 @@
+import type { Vec2, Vec3 } from '../geom/vec';
+import type { SnapKind } from '../snap/snap';
+import type { Viewport } from './viewport';
+
+export interface OverlayLabel { at: Vec3; text: string; dx?: number; dy?: number; strong?: boolean }
+
+export interface OverlayState {
+  marker?: { at: Vec3; kind: SnapKind } | null;
+  guides?: { a: Vec3; b: Vec3 }[];
+  labels?: OverlayLabel[];
+  /** Dots for already-placed points of the shape in progress. */
+  dots?: Vec3[];
+}
+
+const NS = 'http://www.w3.org/2000/svg';
+
+const KIND_COLOR: Partial<Record<SnapKind, string>> = {
+  endpoint: '#16a34a', midpoint: '#0891b2', center: '#9333ea', quadrant: '#9333ea',
+  intersection: '#dc2626', origin: '#ea580c', projection: '#ea580c', on: '#2563eb',
+  angle: '#d97706', align: '#d97706', parallel: '#db2777', perpendicular: '#db2777', grid: '#64748b',
+};
+
+const KIND_LABEL: Partial<Record<SnapKind, string>> = {
+  endpoint: 'Endpoint', midpoint: 'Midpoint', center: 'Center', quadrant: 'Quadrant',
+  intersection: 'Intersection', origin: 'Origin', projection: 'Projected', on: 'On curve',
+  parallel: 'Parallel', perpendicular: 'Perpendicular', align: 'Aligned',
+};
+
+/**
+ * Screen-space SVG layer for snap markers, inference guides and dimension
+ * read-outs. It re-projects its 3D anchors every frame, so it follows the camera.
+ */
+export class Overlay {
+  private svg: SVGSVGElement;
+  private state: OverlayState = {};
+
+  constructor(private vp: Viewport) {
+    this.svg = document.createElementNS(NS, 'svg');
+    this.svg.classList.add('overlay');
+    vp.container.appendChild(this.svg);
+    vp.onFrame(() => this.render());
+  }
+
+  set(state: OverlayState) { this.state = state; }
+  clear() { this.state = {}; }
+
+  private render() {
+    const s = this.state;
+    const parts: string[] = [];
+    for (const g of s.guides ?? []) {
+      const a = this.vp.project(g.a), b = this.vp.project(g.b);
+      if (!a || !b) continue;
+      // Extend guides a bit past both ends so they read as infinite references.
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const l = Math.hypot(dx, dy) || 1;
+      const ex = (dx / l) * 40, ey = (dy / l) * 40;
+      parts.push(`<line class="guide" x1="${a[0] - ex}" y1="${a[1] - ey}" x2="${b[0] + ex}" y2="${b[1] + ey}"/>`);
+    }
+    for (const d of s.dots ?? []) {
+      const p = this.vp.project(d);
+      if (p) parts.push(`<circle class="dot" cx="${p[0]}" cy="${p[1]}" r="3.5"/>`);
+    }
+    if (s.marker) {
+      const p = this.vp.project(s.marker.at);
+      if (p) parts.push(marker(p, s.marker.kind));
+    }
+    for (const lb of s.labels ?? []) {
+      const p = this.vp.project(lb.at);
+      if (!p) continue;
+      const x = p[0] + (lb.dx ?? 16), y = p[1] + (lb.dy ?? -18);
+      const w = lb.text.length * 7.6 + 14;
+      parts.push(
+        `<g class="label${lb.strong ? ' strong' : ''}" transform="translate(${x},${y})">` +
+        `<rect x="0" y="-13" width="${w}" height="22" rx="6"/>` +
+        `<text x="7" y="3">${escapeXml(lb.text)}</text></g>`,
+      );
+    }
+    this.svg.innerHTML = parts.join('');
+  }
+}
+
+function marker(p: Vec2, kind: SnapKind): string {
+  const c = KIND_COLOR[kind] ?? '#2563eb';
+  const [x, y] = p;
+  let shape: string;
+  switch (kind) {
+    case 'endpoint': shape = `<rect x="${x - 6}" y="${y - 6}" width="12" height="12"/>`; break;
+    case 'midpoint': shape = `<path d="M${x} ${y - 7} L${x + 7} ${y + 5} L${x - 7} ${y + 5} Z"/>`; break;
+    case 'center': case 'quadrant': shape = `<circle cx="${x}" cy="${y}" r="6.5"/>`; break;
+    case 'intersection': shape = `<path d="M${x - 6} ${y - 6} L${x + 6} ${y + 6} M${x + 6} ${y - 6} L${x - 6} ${y + 6}"/>`; break;
+    case 'origin': case 'projection': shape = `<path d="M${x} ${y - 7} L${x + 7} ${y} L${x} ${y + 7} L${x - 7} ${y} Z"/>`; break;
+    case 'free': shape = `<circle cx="${x}" cy="${y}" r="2.5" />`; break;
+    default: shape = `<circle cx="${x}" cy="${y}" r="4"/>`;
+  }
+  const label = KIND_LABEL[kind];
+  const text = label
+    ? `<text class="snap-label" x="${x + 11}" y="${y + 20}" fill="${c}">${label}</text>`
+    : '';
+  return `<g class="marker" stroke="${c}" fill="${kind === 'free' ? c : 'none'}">${shape}</g>${text}`;
+}
+
+function escapeXml(s: string): string {
+  return s.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]!));
+}
