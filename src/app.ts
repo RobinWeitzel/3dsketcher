@@ -1,6 +1,7 @@
 import { SketchDocument } from './model/document';
 import { History, SetPlane, type Command } from './commands/commands';
-import { DEFAULT_STYLE, newId, type Shape, type Style, type Entity } from './model/types';
+import { DEFAULT_STYLE, newId, isDimension, type Shape, type Style, type Entity } from './model/types';
+import { expand } from './geom/entities';
 import { Viewport } from './view/viewport';
 import { EntityView } from './view/entityView';
 import { PlaneView } from './view/planeView';
@@ -15,6 +16,9 @@ import type { Tool, ToolContext } from './tools/tool';
 import { SmartPenTool } from './tools/smartPen';
 import { LineTool, RectTool, CircleTool, ArcTool, EraserTool, MeasureTool } from './tools/drawTools';
 import { PlaneTool } from './tools/planeTool';
+import { SelectTool } from './tools/selectTool';
+import { TrimTool, FilletTool, ExtrudeTool, DimensionTool } from './tools/modelTools';
+import { Exporter } from './io/export';
 
 export class App {
   readonly doc = new SketchDocument();
@@ -27,6 +31,7 @@ export class App {
   readonly tools: Record<string, Tool>;
   readonly ui: Ui;
   readonly storage: Storage;
+  readonly exporter: Exporter;
   tool: Tool;
   activeStyle: Style = { ...DEFAULT_STYLE };
   private snapHolds = new Set<string>();
@@ -37,10 +42,10 @@ export class App {
     root.append(vpEl);
     this.vp = new Viewport(vpEl);
     new PlaneView(this.doc, this.vp);
-    this.view = new EntityView(this.doc, this.vp);
     this.overlay = new Overlay(this.vp);
+    this.view = new EntityView(this.doc, this.vp, this.overlay);
     this.snap = new SnapEngine(
-      () => this.doc.visibleEntities(),
+      () => this.doc.visibleEntities().filter((e) => !isDimension(e)).flatMap(expand),
       (p) => this.vp.project(p),
       this.snapSettings(),
     );
@@ -59,10 +64,16 @@ export class App {
       eraser: new EraserTool(this.ctx),
       measure: new MeasureTool(this.ctx),
       plane: new PlaneTool(this.ctx),
+      select: new SelectTool(this.ctx),
+      trim: new TrimTool(this.ctx),
+      fillet: new FilletTool(this.ctx),
+      extrude: new ExtrudeTool(this.ctx),
+      dimension: new DimensionTool(this.ctx),
     };
     this.tool = this.tools.pen;
     this.ui = new Ui(this, root);
     this.storage = new Storage(this);
+    this.exporter = new Exporter(this);
     new InputRouter(this);
 
     if (!this.storage.loadLocal()) this.vp.viewIso();

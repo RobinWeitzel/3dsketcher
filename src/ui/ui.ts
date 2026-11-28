@@ -6,16 +6,30 @@ import { SetLayers, RemoveEntities, Batch, SetNamedPlanes } from '../commands/co
 import { newId, type Weight, type LineKind } from '../model/types';
 import { frameNormal, planeDistance, presetFrame, type PresetName } from '../geom/frame';
 
+const VIEW_LABEL = { hidden: 'hidden lines', shaded: 'shaded', wire: 'wireframe' } as const;
+
 const COLORS = ['#1f2933', '#2563eb', '#dc2626', '#16a34a', '#ea580c', '#9333ea', '#0891b2', '#94a3b8'];
 
-const TOOL_ORDER: { id: string; icon: string; key: string }[] = [
+interface ToolDef { id: string; icon: string; key: string }
+type RailEntry = ToolDef | { group: string; tools: ToolDef[] } | 'sep';
+
+/** Tool rail layout. Groups show their last-used tool; tap again for the others. */
+const RAIL: RailEntry[] = [
   { id: 'pen', icon: 'pen', key: 'P' },
-  { id: 'line', icon: 'line', key: 'L' },
-  { id: 'rect', icon: 'rect', key: 'R' },
-  { id: 'circle', icon: 'circle', key: 'C' },
-  { id: 'arc', icon: 'arc', key: 'A' },
-];
-const TOOL_ORDER_2: { id: string; icon: string; key: string }[] = [
+  { group: 'shapes', tools: [
+    { id: 'line', icon: 'line', key: 'L' },
+    { id: 'rect', icon: 'rect', key: 'R' },
+    { id: 'circle', icon: 'circle', key: 'C' },
+    { id: 'arc', icon: 'arc', key: 'A' },
+  ] },
+  { id: 'select', icon: 'select', key: 'V' },
+  { group: 'modify', tools: [
+    { id: 'trim', icon: 'trim', key: 'T' },
+    { id: 'fillet', icon: 'fillet', key: 'G' },
+  ] },
+  { id: 'extrude', icon: 'extrude', key: 'X' },
+  { id: 'dimension', icon: 'dimension', key: 'D' },
+  'sep',
   { id: 'eraser', icon: 'eraser', key: 'E' },
   { id: 'measure', icon: 'measure', key: 'M' },
   { id: 'plane', icon: 'plane', key: 'W' },
@@ -41,6 +55,7 @@ export class Ui implements UiServices {
   private snapBtn!: HTMLButtonElement;
   private gridBtn!: HTMLButtonElement;
   private orthoBtn!: HTMLButtonElement;
+  private viewBtn!: HTMLButtonElement;
   private planeBtns = new Map<string, HTMLButtonElement>();
 
   constructor(private app: App, mount: HTMLElement) {
@@ -70,22 +85,65 @@ export class Ui implements UiServices {
 
   // ── Layout pieces ─────────────────────────────────────────
 
+  private groupCurrent = new Map<string, ToolDef>();
+  private groupBtns = new Map<string, { btn: HTMLButtonElement; tools: ToolDef[] }>();
+
   private buildRail() {
-    const add = (list: typeof TOOL_ORDER) => {
-      for (const t of list) {
-        const tool = this.app.tools[t.id];
-        const b = button({ icon: t.icon, title: `${tool.name} (${t.key})`, onTap: () => this.app.setTool(t.id) });
-        this.toolBtns.set(t.id, b);
+    for (const entry of RAIL) {
+      if (entry === 'sep') { this.rail.append(h('div', { class: 'sep' })); continue; }
+      if ('group' in entry) {
+        this.groupCurrent.set(entry.group, entry.tools[0]);
+        const b = button({ icon: entry.tools[0].icon, title: entry.tools.map((t) => this.app.tools[t.id].name).join(' / '), cls: 'group', onTap: () => {
+          const cur = this.groupCurrent.get(entry.group)!;
+          if (entry.tools.some((t) => t.id === this.app.tool.id)) this.openFlyout(b, entry.group, entry.tools);
+          else this.app.setTool(cur.id);
+        } });
+        this.groupBtns.set(entry.group, { btn: b, tools: entry.tools });
         this.rail.append(b);
+        continue;
       }
-    };
-    add(TOOL_ORDER);
-    this.rail.append(h('div', { class: 'sep' }));
-    add(TOOL_ORDER_2);
+      const tool = this.app.tools[entry.id];
+      const b = button({ icon: entry.icon, title: `${tool.name} (${entry.key})`, onTap: () => this.app.setTool(entry.id) });
+      this.toolBtns.set(entry.id, b);
+      this.rail.append(b);
+    }
     this.rail.append(h('div', { class: 'sep' }));
     this.undoBtn = button({ icon: 'undo', title: 'Undo (two-finger tap)', onTap: () => this.app.undo() });
     this.redoBtn = button({ icon: 'redo', title: 'Redo (three-finger tap)', onTap: () => this.app.redo() });
     this.rail.append(this.undoBtn, this.redoBtn);
+  }
+
+  /** Horizontal fly-out next to a group button listing its tools. */
+  private openFlyout(anchor: HTMLElement, group: string, tools: ToolDef[]) {
+    this.closePopover();
+    const box = h('div', { class: 'panel flyout' });
+    for (const t of tools) {
+      const b = button({ icon: t.icon, title: `${this.app.tools[t.id].name} (${t.key})`, onTap: () => {
+        this.groupCurrent.set(group, t);
+        this.app.setTool(t.id);
+        this.closePopover();
+      } });
+      b.classList.toggle('active', this.app.tool.id === t.id);
+      box.append(b);
+    }
+    this.root.append(box);
+    const r = anchor.getBoundingClientRect();
+    const left = this.app.doc.settings.handedness === 'right';
+    box.style.top = `${r.top - 5}px`;
+    if (left) box.style.left = `${r.right + 14}px`;
+    else box.style.left = `${r.left - 14 - box.offsetWidth}px`;
+    this.popover = box;
+  }
+
+  /** Called when a tool becomes active, so its group shows it. */
+  noteTool(id: string) {
+    for (const [g, { btn, tools }] of this.groupBtns) {
+      const t = tools.find((x) => x.id === id);
+      if (t) {
+        this.groupCurrent.set(g, t);
+        btn.replaceChildren(icon(t.icon));
+      }
+    }
   }
 
   private buildTopbar() {
@@ -104,7 +162,13 @@ export class Ui implements UiServices {
       button({ icon: 'iso', title: '3D view', onTap: () => this.app.vp.viewIso() }),
     );
     this.orthoBtn = button({ icon: 'ortho', title: 'Orthographic / perspective', onTap: () => { this.app.vp.setOrtho(!this.app.vp.isOrtho); this.refresh(); } });
-    this.topbar.append(this.orthoBtn);
+    this.viewBtn = button({ icon: 'solid', title: 'View style', onTap: () => {
+      const order = ['hidden', 'shaded', 'wire'] as const;
+      const next = order[(order.indexOf(this.app.doc.settings.viewStyle) + 1) % order.length];
+      this.app.doc.updateSettings({ viewStyle: next });
+      this.toast(`View: ${VIEW_LABEL[next]}`);
+    } });
+    this.topbar.append(this.orthoBtn, this.viewBtn);
   }
 
   private buildTopright() {
@@ -138,6 +202,9 @@ export class Ui implements UiServices {
     this.modpad.className = `panel modpad ${left ? 'left' : 'right'}${app.snapHeld ? ' held' : ''}`;
     this.root.classList.toggle('left-handed', !left);
     for (const [id, b] of this.toolBtns) b.classList.toggle('active', app.tool.id === id);
+    this.noteTool(app.tool.id);
+    for (const { btn, tools } of this.groupBtns.values()) btn.classList.toggle('active', tools.some((t) => t.id === app.tool.id));
+    this.viewBtn.title = `View: ${VIEW_LABEL[s.viewStyle]}`;
     this.undoBtn.disabled = !app.history.canUndo;
     this.redoBtn.disabled = !app.history.canRedo;
     this.snapBtn.classList.toggle('active', s.snapEnabled);
@@ -234,7 +301,7 @@ export class Ui implements UiServices {
       const st = this.app.activeStyle;
       const box = h('div', {});
       box.append(h('h4', {}, 'Line type'));
-      box.append(h('div', { class: 'row' }, this.seg<LineKind>([['solid', 'Solid'], ['construction', 'Construction']], st.kind, (v) => { this.app.setStyle({ kind: v }); rebuild(); })));
+      box.append(h('div', { class: 'row' }, this.seg<LineKind>([['solid', 'Solid'], ['construction', 'Construction'], ['center', 'Center']], st.kind, (v) => { this.app.setStyle({ kind: v }); rebuild(); })));
       box.append(h('h4', {}, 'Weight'));
       box.append(h('div', { class: 'row' }, this.seg<Weight>([[1, 'Thin'], [2, 'Medium'], [3, 'Bold']], st.weight, (v) => { this.app.setStyle({ weight: v }); rebuild(); })));
       box.append(h('h4', {}, 'Color'));
@@ -361,7 +428,14 @@ export class Ui implements UiServices {
         this.item('New sketch', 'filePlus', () => { this.closePopover(); this.confirm('Start a new sketch? Unsaved work is lost.', 'New sketch', () => app.newSketch()); }),
         this.item('Open…', 'open', () => { this.closePopover(); void app.storage.openFile(); }),
         this.item('Save', 'save', () => { this.closePopover(); app.storage.saveFile(); }),
-        this.item('Export OBJ (lines)', 'download', () => { this.closePopover(); app.storage.exportObj(); }),
+        h('h4', {}, 'Export'),
+        this.item('DXF – 3D model', 'download', () => { this.closePopover(); app.exporter.dxf3D(); }),
+        this.item('DXF – work plane (2D)', 'download', () => { this.closePopover(); app.exporter.dxfPlane(); }),
+        this.item('SVG – current view', 'image', () => { this.closePopover(); app.exporter.svg(); }),
+        this.item('PNG – current view', 'image', () => { this.closePopover(); void app.exporter.png(); }),
+        this.item('OBJ – lines', 'download', () => { this.closePopover(); app.storage.exportObj(); }),
+        h('h4', {}, 'View style'),
+        h('div', { class: 'row' }, this.seg<'hidden' | 'shaded' | 'wire'>([['hidden', 'Hidden lines'], ['shaded', 'Shaded'], ['wire', 'Wire']], s.viewStyle, (v) => { app.doc.updateSettings({ viewStyle: v }); rebuild(); })),
         h('h4', {}, 'Grid step'),
         h('div', { class: 'row' }, this.seg<number>([[1, '1'], [5, '5'], [10, '10'], [25, '25'], [50, '50 mm']], s.gridStep, (v) => { app.doc.updateSettings({ gridStep: v }); rebuild(); })),
         h('h4', {}, 'Angle snap'),

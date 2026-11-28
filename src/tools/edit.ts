@@ -16,6 +16,11 @@ export function isRectangle(e: Entity): boolean {
 
 /** Human readable size of an entity. */
 export function describe(e: Entity): string {
+  const base = describeShape(e);
+  return e.extrude ? `${base} · extruded ${fmt(e.extrude)}` : base;
+}
+
+function describeShape(e: Entity): string {
   switch (e.type) {
     case 'line': return `Line ${fmt(dist2(e.a, e.b))}`;
     case 'circle': return `Circle Ø ${fmt(e.r * 2)}`;
@@ -25,15 +30,27 @@ export function describe(e: Entity): string {
       return `${e.closed ? 'Polygon' : 'Polyline'} · ${e.pts.length} points`;
     case 'spline': return e.closed ? 'Closed curve' : 'Curve';
     case 'freehand': return 'Freehand';
+    case 'dimLinear': return `Dimension ${fmt(dist2(e.a, e.b))}`;
+    case 'dimRadial': return `Dimension ${e.diameter ? 'Ø' : 'R'} ${fmt(e.diameter ? e.r * 2 : e.r)}`;
   }
 }
 
 export function hasEditableSize(e: Entity): boolean {
-  return e.type === 'line' || e.type === 'circle' || e.type === 'arc' || isRectangle(e);
+  return e.type === 'line' || e.type === 'circle' || e.type === 'arc' || isRectangle(e) || !!e.extrude;
+}
+
+/** Ask for a new extrusion depth. */
+export async function editDepth(ctx: ToolContext, e: Entity): Promise<Entity | null> {
+  const v = await ctx.ui.askNumber('Extrusion depth', round(e.extrude ?? 10), 'mm');
+  if (v == null || v === 0) return null;
+  const next = { ...e, extrude: v };
+  ctx.run(new ReplaceEntities([e], [next]));
+  return next;
 }
 
 /** Ask for exact dimensions with the keypad and apply them to the entity. */
 export async function editSize(ctx: ToolContext, e: Entity): Promise<Entity | null> {
+  if (e.extrude && !(e.type === 'line' || e.type === 'circle' || e.type === 'arc' || isRectangle(e))) return editDepth(ctx, e);
   let next: Entity | null = null;
   if (e.type === 'line') {
     const v = await ctx.ui.askNumber('Length', round(dist2(e.a, e.b)), 'mm');

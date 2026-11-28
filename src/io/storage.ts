@@ -2,8 +2,7 @@ import type { App } from '../app';
 import type { Entity, Layer, NamedPlane, Settings } from '../model/types';
 import { DEFAULT_SETTINGS } from '../model/types';
 import type { Frame } from '../geom/frame';
-import { to3D } from '../geom/frame';
-import { sampleShape } from '../geom/curves';
+import { entityPolylines } from '../view/entityView';
 
 const KEY = '3dsketcher.v2';
 
@@ -115,11 +114,12 @@ export class Storage {
     const lines: string[] = ['# 3D Sketcher export, units: mm'];
     let v = 1;
     for (const e of this.app.doc.visibleEntities()) {
-      const pts = sampleShape(e).map((p) => to3D(e.plane, p));
       lines.push(`o ${e.type}_${e.id}`);
-      for (const p of pts) lines.push(`v ${p[0].toFixed(4)} ${p[1].toFixed(4)} ${p[2].toFixed(4)}`);
-      lines.push(`l ${pts.map((_, i) => v + i).join(' ')}`);
-      v += pts.length;
+      for (const pts of entityPolylines(e)) {
+        for (const p of pts) lines.push(`v ${p[0].toFixed(4)} ${p[1].toFixed(4)} ${p[2].toFixed(4)}`);
+        lines.push(`l ${pts.map((_, i) => v + i).join(' ')}`);
+        v += pts.length;
+      }
     }
     download(new Blob([lines.join('\n')], { type: 'application/octet-stream' }), `sketch-${stamp()}.obj`);
   }

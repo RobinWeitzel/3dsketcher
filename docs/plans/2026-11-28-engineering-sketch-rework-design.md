@@ -274,7 +274,17 @@ Phases 0–1 deliver the most. 2 is what makes it worth using in 3D.
   rotate in steps, saved planes, look-at-plane, orthographic toggle,
   cross-plane snapping (on-plane points and projections), finger gestures and
   palm rejection.
-- **Phase 3 — started.** Alignment, parallel and perpendicular inference, and
-  numeric entry are in. Still to do: select and edit with handles, trim,
-  fillet, mirror/array.
-- **Phases 4–5 — not started.**
+- **Phase 3 — done.** Alignment/parallel/perpendicular inference, keypad
+  entry, Select tool (tap/lasso, move with snapping, handle editing, copy,
+  mirror across a line or the work plane, linear and circular arrays, rotate,
+  style changes), Trim, Fillet.
+- **Phase 4 — done.** Extrude (drag or keypad, edits stay parametric as a
+  depth on the profile), box/cylinder via rectangle/circle + extrude,
+  construction and centre line styles, hidden-line / shaded / wireframe views,
+  linear and radial dimension annotations.
+- **Phase 5 — done.** DXF 3D (R12, Z-up, mm, OCS-correct arcs/circles),
+  per-work-plane 2D DXF, SVG and PNG of the current view.
+
+Not done / later: revolve preview, ellipse recognition, true silhouette edges
+for cylinders (side edges are drawn at the quadrants), associative dimensions
+(dimensions annotate, they don't drive geometry), SVG/PNG hidden-line removal.

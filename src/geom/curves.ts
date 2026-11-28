@@ -71,6 +71,9 @@ export function sampleShape(s: Shape): Vec2[] {
     case 'arc': return sampleArc(s.c, s.r, s.start, arcSweep(s.start, s.end));
     case 'spline': return catmullRom(s.pts, s.closed);
     case 'freehand': return s.pts;
+    // Annotations are not geometry: drawn separately (see dims.ts).
+    case 'dimLinear':
+    case 'dimRadial': return [];
   }
 }
 
@@ -83,11 +86,13 @@ export function shapePrims(s: Shape): Prim[] {
     case 'polyline':
     case 'spline':
     case 'freehand': {
-      const pts = s.type === 'polyline' ? sampleShape(s) : sampleShape(s);
+      const pts = sampleShape(s);
       const out: Prim[] = [];
       for (let i = 1; i < pts.length; i++) out.push({ kind: 'seg', a: pts[i - 1], b: pts[i] });
       return out;
     }
+    case 'dimLinear':
+    case 'dimRadial': return [];
   }
 }
 
@@ -258,20 +263,6 @@ export function shapeLength(s: Shape): number {
   let l = 0;
   for (let i = 1; i < pts.length; i++) l += dist2(pts[i - 1], pts[i]);
   return l;
-}
-
-/** Map all 2D coordinates of a shape through f (must be a similarity). */
-export function mapShape<T extends Shape>(s: T, f: (p: Vec2) => Vec2, rot = 0, scale = 1): T {
-  switch (s.type) {
-    case 'line': return { ...s, a: f(s.a), b: f(s.b) };
-    case 'circle': return { ...s, c: f(s.c), r: s.r * scale };
-    case 'arc': return { ...s, c: f(s.c), r: s.r * scale, start: s.start + rot, end: s.end + rot };
-    case 'polyline':
-    case 'spline':
-    case 'freehand':
-      return { ...s, pts: s.pts.map(f) } as T;
-  }
-  return s;
 }
 
 /**

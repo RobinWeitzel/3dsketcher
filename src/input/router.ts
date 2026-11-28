@@ -147,8 +147,13 @@ export class InputRouter {
     if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); this.app.redo(); return; }
     if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); this.app.storage.saveFile(); return; }
     if (mod) return;
+    if ((e.key === 'Delete' || e.key === 'Backspace') && this.app.tool.id === 'select') {
+      const sel = this.app.tools.select as unknown as { contextButtons(): { id: string; run(): void }[] };
+      sel.contextButtons().find((b) => b.id === 'delete')?.run();
+      return;
+    }
     if (e.key === 'Escape') { this.app.tool.cancel(); this.app.ui.hideChip(); this.app.ui.refresh(); return; }
-    const map: Record<string, string> = { p: 'pen', l: 'line', r: 'rect', c: 'circle', a: 'arc', e: 'eraser', m: 'measure', w: 'plane' };
+    const map: Record<string, string> = { p: 'pen', l: 'line', r: 'rect', c: 'circle', a: 'arc', e: 'eraser', m: 'measure', w: 'plane', v: 'select', t: 'trim', g: 'fillet', x: 'extrude', d: 'dimension' };
     const id = map[e.key.toLowerCase()];
     if (id) { this.app.setTool(id); return; }
     if (e.key === '1') this.app.setPreset('top');

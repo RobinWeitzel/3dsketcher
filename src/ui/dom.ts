@@ -10,7 +10,9 @@ const ICONS: Record<string, IconNode> = {
   triangle: L.Triangle, magnet: L.Magnet, grid: L.Grid3x3, filePlus: L.FilePlus, open: L.FolderOpen,
   save: L.Save, download: L.Download, settings: L.Settings, x: L.X, bookmark: L.Bookmark,
   palette: L.Palette, ortho: L.Cuboid, offset: L.MoveVertical, hand: L.Hand, dashed: L.SquareDashed,
-  crosshair: L.Crosshair, chevron: L.ChevronDown,
+  crosshair: L.Crosshair, chevron: L.ChevronDown, select: L.MousePointer2, trim: L.Scissors,
+  fillet: L.SquareRoundCorner, extrude: L.ArrowUpFromLine, dimension: L.RulerDimensionLine, copy: L.Copy,
+  mirror: L.FlipHorizontal2, array: L.Columns3, polar: L.Orbit, image: L.Image, solid: L.Shapes,
 };
 
 export function icon(name: string, size = 22): SVGElement {

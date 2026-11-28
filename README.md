@@ -19,15 +19,28 @@ what is already there. Move the plane onto existing geometry to build up 3D shap
 | Tool | Key | Use |
 |---|---|---|
 | Smart pen | P | Draw naturally. Strokes become clean shapes. Press and hold at the end of a stroke to force a shape, then keep moving to adjust it. "Keep freehand" undoes the cleanup. |
-| Line | L | Tap–tap–tap (or drag) a chain. Tap the last point again to finish; tap the first point to close. |
-| Rectangle | R | Corner to corner. |
-| Circle | C | Center, then radius. |
-| Arc | A | Start, end, then a point on the arc. |
+| Shapes ▸ Line / Rectangle / Circle / Arc | L R C A | Line chains (tap the last point again to finish, the first to close); rectangle corner to corner; circle center + radius; arc start, end, point on arc. Tap the group button again for the other shapes. |
+| Select | V | Tap to add/remove, drag on empty space to lasso. Drag a selected shape to move it (with snapping); drag its dots to reshape. Actions: Size, Copy, Mirror (across a line or the work plane), Array, Circular array, Rotate, Solid/Construction, Apply style, Extrude, Delete. |
+| Modify ▸ Trim / Fillet | T G | Trim: tap a piece to remove it up to the nearest crossings. Fillet: tap inside a corner of two straight lines (radius in the bar below). |
+| Extrude | X | Tap a shape and drag to extrude it (snaps to the grid and to points); tap without dragging to type a depth. |
+| Dimension | D | Tap two points then place the dimension line; or tap a circle/arc for Ø/R. Drag the label dot with Select to move it. |
 | Eraser | E | Touch or swipe across lines. |
 | Measure | M | Distance between two points in 3D. |
 | Work plane | W | Tap a point → move the plane there. Tap a line or rectangle edge → stand the plane up on it (tap again: flat, then cross-section). Tap a circle/arc → use its plane. Drag → offset along the normal. "3 points" → plane through three points. |
 
 After drawing, **Set size** opens a keypad for exact lengths/diameters/widths.
+
+Line styles (palette button): solid, construction (dashed), center (long dash),
+three weights, colors. View styles (top bar): hidden lines, shaded, wireframe.
+
+### Export (menu)
+
+- **DXF – 3D model**: everything, Z up, mm; extrusions as edges; dimensions on a
+  `Dimensions` layer.
+- **DXF – work plane (2D)**: only the shapes lying on the current work plane, in
+  its own coordinates — ready to use as a sketch in a CAD program.
+- **SVG / PNG**: a clean line drawing of the current view.
+- **OBJ**: lines only.
 
 ### Snapping
 
@@ -57,14 +70,16 @@ npm run build    # typecheck + production build into dist/
 
 ```
 src/
-  geom/       vectors, work-plane frames, curves, fitting (pure, tested)
+  geom/       vectors, work-plane frames, curves, fitting, trim/fillet,
+              extrusion expansion, transforms, dimensions (pure, tested)
   recognize/  stroke → shape recognition (pure, tested)
   snap/       snap engine and inference (pure, tested)
   model/      document, entity types
   commands/   undoable commands and history
-  tools/      smart pen, line, rect, circle, arc, eraser, measure, work plane
+  tools/      smart pen, shapes, select/edit, trim, fillet, extrude,
+              dimension, eraser, measure, work plane
   view/       three.js viewport, entity rendering, plane grid, SVG overlay
   input/      pen/touch routing, gestures, palm rejection
   ui/         toolbar, popovers, keypad, styles
-  io/         save/load (JSON), autosave, OBJ export
+  io/         save/load (JSON), autosave, DXF/SVG/PNG/OBJ export
 ```

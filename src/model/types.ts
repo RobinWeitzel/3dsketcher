@@ -1,7 +1,7 @@
 import type { Vec2 } from '../geom/vec';
 import type { Frame } from '../geom/frame';
 
-export type LineKind = 'solid' | 'construction';
+export type LineKind = 'solid' | 'construction' | 'center';
 export type Weight = 1 | 2 | 3;
 
 export interface Style {
@@ -16,7 +16,11 @@ interface Base {
   /** Work plane the 2D parameters are expressed in. */
   plane: Frame;
   style: Style;
+  /** Extruded along the plane normal by this distance (mm), if set. */
+  extrude?: number;
 }
+
+export type BaseFields = Base;
 
 export interface LineEntity extends Base { type: 'line'; a: Vec2; b: Vec2 }
 export interface PolylineEntity extends Base { type: 'polyline'; pts: Vec2[]; closed: boolean }
@@ -28,13 +32,20 @@ export interface SplineEntity extends Base { type: 'spline'; pts: Vec2[]; closed
 /** Raw ink, lightly smoothed. Only on explicit request. */
 export interface FreehandEntity extends Base { type: 'freehand'; pts: Vec2[] }
 
+/** Linear dimension between a and b, drawn `off` to the left of a→b. */
+export interface DimLinearEntity extends Base { type: 'dimLinear'; a: Vec2; b: Vec2; off: number }
+/** Radius / diameter dimension of a circle or arc, leader at `angle`. */
+export interface DimRadialEntity extends Base { type: 'dimRadial'; c: Vec2; r: number; angle: number; diameter: boolean }
+
 export type Entity =
   | LineEntity
   | PolylineEntity
   | CircleEntity
   | ArcEntity
   | SplineEntity
-  | FreehandEntity;
+  | FreehandEntity
+  | DimLinearEntity
+  | DimRadialEntity;
 
 export type EntityType = Entity['type'];
 
@@ -45,7 +56,11 @@ export type Shape =
   | Omit<CircleEntity, keyof Base>
   | Omit<ArcEntity, keyof Base>
   | Omit<SplineEntity, keyof Base>
-  | Omit<FreehandEntity, keyof Base>;
+  | Omit<FreehandEntity, keyof Base>
+  | Omit<DimLinearEntity, keyof Base>
+  | Omit<DimRadialEntity, keyof Base>;
+
+export const isDimension = (s: { type: string }): boolean => s.type === 'dimLinear' || s.type === 'dimRadial';
 
 export interface Layer {
   id: string;
@@ -68,6 +83,8 @@ export interface Settings {
   gridSnap: boolean;
   recognize: boolean;
   handedness: 'right' | 'left';
+  /** How extruded solids are shown. */
+  viewStyle: 'wire' | 'hidden' | 'shaded';
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -77,6 +94,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gridSnap: true,
   recognize: true,
   handedness: 'right',
+  viewStyle: 'hidden',
 };
 
 export const DEFAULT_STYLE: Style = { kind: 'solid', weight: 2, color: '#1f2933' };

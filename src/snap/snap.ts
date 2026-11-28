@@ -272,6 +272,8 @@ export function toPlane(e: Entity, f: Frame): Shape {
     case 'polyline': return { type: 'polyline', pts: e.pts.map(m), closed: e.closed };
     case 'spline': return { type: 'spline', pts: e.pts.map(m), closed: e.closed };
     case 'freehand': return { type: 'freehand', pts: e.pts.map(m) };
+    case 'dimLinear': return { type: 'dimLinear', a: m(e.a), b: m(e.b), off: flipped ? -e.off : e.off };
+    case 'dimRadial': return { type: 'dimRadial', c: m(e.c), r: e.r, angle: flipped ? rot - e.angle : e.angle + rot, diameter: e.diameter };
   }
 }
 

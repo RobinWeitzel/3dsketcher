@@ -2,7 +2,7 @@ import type { Vec2, Vec3 } from '../geom/vec';
 import type { SnapKind } from '../snap/snap';
 import type { Viewport } from './viewport';
 
-export interface OverlayLabel { at: Vec3; text: string; dx?: number; dy?: number; strong?: boolean }
+export interface OverlayLabel { at: Vec3; text: string; dx?: number; dy?: number; strong?: boolean; dim?: boolean }
 
 export interface OverlayState {
   marker?: { at: Vec3; kind: SnapKind } | null;
@@ -10,6 +10,8 @@ export interface OverlayState {
   labels?: OverlayLabel[];
   /** Dots for already-placed points of the shape in progress. */
   dots?: Vec3[];
+  /** Screen-space polyline (e.g. a selection lasso), in canvas px. */
+  lasso?: Vec2[];
 }
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -33,6 +35,7 @@ const KIND_LABEL: Partial<Record<SnapKind, string>> = {
 export class Overlay {
   private svg: SVGSVGElement;
   private state: OverlayState = {};
+  private staticLabels: OverlayLabel[] = [];
 
   constructor(private vp: Viewport) {
     this.svg = document.createElementNS(NS, 'svg');
@@ -42,11 +45,21 @@ export class Overlay {
   }
 
   set(state: OverlayState) { this.state = state; }
+  /** Persistent labels (dimension texts), independent of tool state. */
+  setStatic(labels: OverlayLabel[]) { this.staticLabels = labels; }
   clear() { this.state = {}; }
 
   private render() {
     const s = this.state;
     const parts: string[] = [];
+    for (const lb of this.staticLabels) {
+      const p = this.vp.project(lb.at);
+      if (!p) continue;
+      parts.push(`<text class="dimtext" x="${p[0]}" y="${p[1] - 4}" text-anchor="middle">${escapeXml(lb.text)}</text>`);
+    }
+    if (s.lasso && s.lasso.length > 1) {
+      parts.push(`<polygon class="lasso" points="${s.lasso.map((p) => p.join(',')).join(' ')}"/>`);
+    }
     for (const g of s.guides ?? []) {
       const a = this.vp.project(g.a), b = this.vp.project(g.b);
       if (!a || !b) continue;
