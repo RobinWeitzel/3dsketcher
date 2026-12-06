@@ -1,6 +1,6 @@
 import { h, button, icon } from './dom';
 import type { App } from '../app';
-import type { ChipAction, UiServices } from '../tools/tool';
+import type { ChipAction, ChoiceRow, UiServices } from '../tools/tool';
 import { fmt } from '../tools/tool';
 import { SetLayers, RemoveEntities, Batch, SetNamedPlanes } from '../commands/commands';
 import { newId, type Weight, type LineKind } from '../model/types';
@@ -154,8 +154,6 @@ export class Ui implements UiServices {
       this.topbar.append(b);
     }
     this.topbar.append(
-      button({ icon: 'offset', title: 'Offset plane by a distance', onTap: () => this.app.offsetPlanePrompt() }),
-      button({ icon: 'rotate', title: 'Rotate plane', onTap: (e) => this.openRotate(e.currentTarget as HTMLElement) }),
       button({ icon: 'bookmark', title: 'Saved planes', onTap: (e) => this.openPlanes(e.currentTarget as HTMLElement) }),
       h('div', { class: 'sep' }),
       button({ icon: 'lookAt', title: 'Look straight at the plane', onTap: () => this.app.vp.lookAtPlane(this.app.doc.activePlane) }),
@@ -246,7 +244,7 @@ export class Ui implements UiServices {
     const t = this.app.tool;
     const btns = t.contextButtons?.() ?? [];
     for (const b of btns) {
-      const el = button({ icon: b.icon, text: b.label, title: b.label, onTap: () => { b.run(); this.refresh(); } });
+      const el = button({ icon: b.icon || undefined, text: b.label, title: b.label, onTap: () => { b.run(); this.refresh(); } });
       el.classList.toggle('active', !!b.active);
       this.context.append(el);
     }
@@ -316,27 +314,6 @@ export class Ui implements UiServices {
     };
     const rebuild = () => { if (this.popover) { this.popover.innerHTML = ''; this.popover.append(build()); } this.refresh(); };
     this.openPopover(anchor, build());
-  }
-
-  private openRotate(anchor: HTMLElement) {
-    const app = this.app;
-    const box = h('div', {});
-    box.append(h('h4', {}, 'Rotate plane about its'));
-    const rows: [string, 'x' | 'y' | 'n', string][] = [['Red axis (u)', 'x', '#dc2626'], ['Green axis (v)', 'y', '#16a34a'], ['Normal', 'n', '#2563eb']];
-    for (const [label, axis, color] of rows) {
-      const r = h('div', { class: 'num' }, h('span', { style: { color } }, label));
-      for (const deg of [-90, -15, 15, 90]) {
-        const b = button({ text: `${deg > 0 ? '+' : ''}${deg}°`, title: `${deg}°`, onTap: () => app.rotatePlane(axis, deg) });
-        r.append(b);
-      }
-      box.append(r);
-    }
-    box.append(h('div', { class: 'row' }, button({ text: 'Custom angle…', title: 'Custom angle', onTap: async () => {
-      this.closePopover();
-      const v = await this.askNumber('Rotate about red axis', 30, '°');
-      if (v != null) app.rotatePlane('x', v);
-    } })));
-    this.openPopover(anchor, box);
   }
 
   private openPlanes(anchor: HTMLElement) {
@@ -430,16 +407,19 @@ export class Ui implements UiServices {
         this.item('Save', 'save', () => { this.closePopover(); app.storage.saveFile(); }),
         h('h4', {}, 'Export'),
         this.item('DXF – 3D model', 'download', () => { this.closePopover(); app.exporter.dxf3D(); }),
-        this.item('DXF – work plane (2D)', 'download', () => { this.closePopover(); app.exporter.dxfPlane(); }),
+        this.item('DXF – work plane (2D, with section)', 'download', () => { this.closePopover(); app.exporter.dxfPlane(); }),
         this.item('SVG – current view', 'image', () => { this.closePopover(); app.exporter.svg(); }),
         this.item('PNG – current view', 'image', () => { this.closePopover(); void app.exporter.png(); }),
-        this.item('OBJ – lines', 'download', () => { this.closePopover(); app.storage.exportObj(); }),
+        this.item('STL – solid (3D print)', 'download', () => { this.closePopover(); app.exporter.stl(); }),
+        this.item('OBJ – faces and lines', 'download', () => { this.closePopover(); app.storage.exportObj(); }),
         h('h4', {}, 'View style'),
         h('div', { class: 'row' }, this.seg<'hidden' | 'shaded' | 'wire'>([['hidden', 'Hidden lines'], ['shaded', 'Shaded'], ['wire', 'Wire']], s.viewStyle, (v) => { app.doc.updateSettings({ viewStyle: v }); rebuild(); })),
         h('h4', {}, 'Grid step'),
         h('div', { class: 'row' }, this.seg<number>([[1, '1'], [5, '5'], [10, '10'], [25, '25'], [50, '50 mm']], s.gridStep, (v) => { app.doc.updateSettings({ gridStep: v }); rebuild(); })),
         h('h4', {}, 'Angle snap'),
         h('div', { class: 'row' }, this.seg<number>([[5, '5°'], [15, '15°'], [30, '30°'], [45, '45°']], s.angleStep, (v) => { app.doc.updateSettings({ angleStep: v }); rebuild(); })),
+        h('h4', {}, 'Hold on a face while drawing'),
+        h('div', { class: 'row' }, this.seg<boolean>([[true, 'Moves the plane'], [false, 'Off']], s.planeShortcut, (v) => { app.doc.updateSettings({ planeShortcut: v }); rebuild(); })),
         h('h4', {}, 'Drawing hand'),
         h('div', { class: 'row' }, this.seg<'right' | 'left'>([['right', 'Right'], ['left', 'Left']], s.handedness, (v) => { app.doc.updateSettings({ handedness: v }); rebuild(); })),
         h('h4', {}, 'Gestures'),
@@ -479,7 +459,13 @@ export class Ui implements UiServices {
     this.toastTimer = window.setTimeout(() => this.toastEl.classList.add('hidden'), 2200);
   }
 
-  askNumber(title: string, initial: number, unit = 'mm'): Promise<number | null> {
+  async askNumber(title: string, initial: number, unit = 'mm'): Promise<number | null> {
+    const r = await this.askNumberWith(title, initial, unit, []);
+    return r ? r.value : null;
+  }
+
+  askNumberWith(title: string, initial: number, unit: string, rows: ChoiceRow[]): Promise<{ value: number; choices: Record<string, string> } | null> {
+    const choices: Record<string, string> = Object.fromEntries(rows.map((r) => [r.key, r.value]));
     return new Promise((resolve) => {
       let text = '';
       const display = h('div', { class: 'display' });
@@ -489,7 +475,7 @@ export class Ui implements UiServices {
         display.style.color = text ? '' : 'var(--muted)';
       };
       const backdrop = h('div', { class: 'modal-backdrop' });
-      const done = (v: number | null) => { backdrop.remove(); window.removeEventListener('keydown', onKey, true); resolve(v); };
+      const done = (v: number | null) => { backdrop.remove(); window.removeEventListener('keydown', onKey, true); resolve(v == null ? null : { value: v, choices }); };
       const press = (k: string) => {
         if (k === 'ok') {
           const v = text ? parseFloat(text) : initial;
@@ -519,7 +505,15 @@ export class Ui implements UiServices {
         else if (e.key === 'Escape') press('cancel');
       };
       window.addEventListener('keydown', onKey, true);
-      const pad = h('div', { class: 'panel keypad' }, h('h3', {}, title), display, grid);
+      const rowEls = rows.map((r) => {
+        const box = h('div', { class: 'row keypad-choices' });
+        const draw = () => {
+          box.replaceChildren(this.seg<string>(r.options, choices[r.key], (v) => { choices[r.key] = v; draw(); }));
+        };
+        draw();
+        return box;
+      });
+      const pad = h('div', { class: 'panel keypad' }, h('h3', {}, title), ...rowEls, display, grid);
       backdrop.append(pad);
       backdrop.addEventListener('pointerdown', (e) => { if (e.target === backdrop) done(null); });
       document.body.append(backdrop);

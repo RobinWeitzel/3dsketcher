@@ -274,6 +274,15 @@ export function toPlane(e: Entity, f: Frame): Shape {
     case 'freehand': return { type: 'freehand', pts: e.pts.map(m) };
     case 'dimLinear': return { type: 'dimLinear', a: m(e.a), b: m(e.b), off: flipped ? -e.off : e.off };
     case 'dimRadial': return { type: 'dimRadial', c: m(e.c), r: e.r, angle: flipped ? rot - e.angle : e.angle + rot, diameter: e.diameter };
+    case 'extrusion': {
+      // Mirrored frames reverse loop orientation; reverse back so outer loops stay counter-clockwise.
+      const loops = e.loops.map((l) => {
+        const pts = l.pts.map(m);
+        return { pts: flipped ? pts.reverse() : pts, ...(l.circle ? { circle: { c: m(l.circle.c), r: l.circle.r } } : {}) };
+      });
+      const { id: _i, layerId: _l, plane: _p, style: _s, ...rest } = e;
+      return { ...rest, loops, seed: m(e.seed) };
+    }
   }
 }
 

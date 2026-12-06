@@ -6,6 +6,7 @@ import type { SnapEngine, SnapResult } from '../snap/snap';
 import type { Viewport } from '../view/viewport';
 import type { EntityView } from '../view/entityView';
 import type { Overlay } from '../view/overlay';
+import type { SolidView } from '../view/solidView';
 
 export interface PenEvent {
   /** Canvas-local px. */
@@ -26,10 +27,14 @@ export interface Snapped {
 
 export interface ChipAction { label: string; run: () => void; primary?: boolean }
 
+export interface ChoiceRow { key: string; options: [string, string][]; value: string }
+
 export interface UiServices {
   chip(text: string, actions?: ChipAction[], timeoutMs?: number): void;
   hideChip(): void;
   askNumber(title: string, initial: number, unit?: string): Promise<number | null>;
+  /** Keypad with rows of options above the numbers. */
+  askNumberWith(title: string, initial: number, unit: string, rows: ChoiceRow[]): Promise<{ value: number; choices: Record<string, string> } | null>;
   toast(text: string): void;
   refreshContext(): void;
 }
@@ -39,6 +44,7 @@ export interface ToolContext {
   history: History;
   vp: Viewport;
   view: EntityView;
+  solid: SolidView;
   overlay: Overlay;
   snap: SnapEngine;
   ui: UiServices;
@@ -54,6 +60,10 @@ export interface ToolContext {
   /** Wrap a shape as an entity on the active plane/layer with the active style. */
   entity(shape: Shape, style?: Style): Entity;
   run(cmd: Command): void;
+  /** Open the work plane tool, remembering the current tool. */
+  enterPlaneMode(): void;
+  /** Leave the work plane tool, back to the tool it was opened from. */
+  endPlaneMode(): void;
 }
 
 export interface ToolButton {
@@ -79,6 +89,8 @@ export interface Tool {
   cancel(): void;
   /** Extra buttons for the context bar. */
   contextButtons?(): ToolButton[];
+  /** True while a multi-step shape is in progress (blocks the hold-on-face plane shortcut). */
+  busy?(): boolean;
 }
 
 export function fmt(mm: number): string {

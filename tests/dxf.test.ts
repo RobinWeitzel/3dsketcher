@@ -3,6 +3,8 @@ import { dxf3D, dxfPlane, ocsAxes, toCad } from '../src/io/dxf';
 import { presetFrame, frameFromNormal, to3D } from '../src/geom/frame';
 import { dot3, norm3, type Vec3 } from '../src/geom/vec';
 import { DEFAULT_STYLE, type Entity } from '../src/model/types';
+import { featuresFromCurves } from '../src/geom/features';
+import { evaluate, analyze } from '../src/geom/solid';
 
 const layers = [{ id: 'l', name: 'Layer 1', visible: true }];
 const ent = (e: Partial<Entity> & { type: Entity['type'] }): Entity =>
@@ -59,11 +61,27 @@ describe('DXF export', () => {
     expect(Math.abs(dot3(n, n) - 1)).toBeLessThan(1e-6);
   });
 
-  it('writes extrusion edges', () => {
-    const rect = ent({ type: 'polyline', pts: [[0, 0], [10, 0], [10, 5], [0, 5]], closed: true, extrude: 8 } as never);
-    const ents = parse(dxf3D({ entities: [rect], layers }));
-    expect(ents.filter((e) => e.type === 'POLYLINE').length).toBe(2);
-    expect(ents.filter((e) => e.type === 'LINE').length).toBe(4);
+  it('writes solid edges and leaves out the feature and its used-up profile', () => {
+    const rect = ent({ type: 'polyline', pts: [[0, 0], [10, 0], [10, 5], [0, 5]], closed: true });
+    const [f] = featuresFromCurves([rect], (plane) => ({ id: 'f', layerId: 'l', style: DEFAULT_STYLE, plane }), { type: 'depth', d: 8 });
+    const mesh = evaluate([f], null).mesh;
+    const solid = { edges: analyze(mesh).creases, mesh };
+    const ents = parse(dxf3D({ entities: [rect, f], layers, solid, consumed: new Set([rect.id]) }));
+    expect(ents.filter((e) => e.type === 'POLYLINE').length).toBe(0);
+    const lines = ents.filter((e) => e.type === 'LINE');
+    expect(lines.length).toBe(12);
+    expect(lines.every((l) => l.codes.get(8)?.[0] === 'Solid')).toBe(true);
+  });
+
+  it('2D plane export includes the section through the solid', () => {
+    const rect = ent({ type: 'polyline', pts: [[0, 0], [10, 0], [10, 5], [0, 5]], closed: true });
+    const [f] = featuresFromCurves([rect], (plane) => ({ id: 'f', layerId: 'l', style: DEFAULT_STYLE, plane }), { type: 'depth', d: 8 });
+    const mesh = evaluate([f], null).mesh;
+    const mid = presetFrame('top', [0, 4, 0]);
+    const { text, count } = dxfPlane({ entities: [rect, f], layers, solid: { edges: [], mesh }, consumed: new Set([rect.id]) }, mid);
+    expect(count).toBe(1);
+    const [p] = parse(text).filter((e) => e.type === 'POLYLINE');
+    expect(p.codes.get(8)?.[0]).toBe('Section');
   });
 
   it('2D plane export keeps only coplanar shapes in plane coordinates', () => {

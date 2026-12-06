@@ -5,6 +5,10 @@ import type { PenEvent } from '../tools/tool';
 const TAP_MS = 320;
 const TAP_MOVE_PX = 14;
 const PEN_RECENT_MS = 350;
+/** Press and hold this long on a face (drawing tools) to move the plane there. */
+const PLANE_HOLD_MS = 550;
+const PLANE_HOLD_PX = 8;
+const DRAW_TOOLS = new Set(['pen', 'line', 'rect', 'circle', 'arc']);
 
 /**
  * Routes input:
@@ -19,6 +23,9 @@ export class InputRouter {
   private lastPenTime = -Infinity;
   private touches = new Map<number, { start: Vec2; pos: Vec2; t0: number; blocked: boolean }>();
   private gesture: { max: number; t0: number; moved: boolean } | null = null;
+  private planeHold: { timer: number; px: Vec2 } | null = null;
+  /** The current pen stroke was used up by the plane shortcut. */
+  private swallow = false;
 
   constructor(private app: App) {
     const canvas = app.vp.canvas;
@@ -80,7 +87,26 @@ export class InputRouter {
     this.lastPenTime = e.timeStamp;
     // Barrel button held while touching down (when the browser reports it).
     this.app.setSnapHeld('barrel', (e.buttons & 2) === 2);
-    this.app.tool.down(this.ev(e));
+    const ev = this.ev(e);
+    this.swallow = false;
+    this.armPlaneHold(ev.px);
+    this.app.tool.down(ev);
+  }
+
+  private armPlaneHold(px: Vec2) {
+    this.disarmPlaneHold();
+    const app = this.app;
+    if (!app.doc.settings.planeShortcut || !DRAW_TOOLS.has(app.tool.id) || app.tool.busy?.()) return;
+    const timer = window.setTimeout(() => {
+      this.planeHold = null;
+      if (this.penId !== null && app.planeFromHold(px)) this.swallow = true;
+    }, PLANE_HOLD_MS);
+    this.planeHold = { timer, px };
+  }
+
+  private disarmPlaneHold() {
+    if (this.planeHold) clearTimeout(this.planeHold.timer);
+    this.planeHold = null;
   }
 
   private onMove(e: PointerEvent) {
@@ -97,8 +123,11 @@ export class InputRouter {
     if (this.penId !== null && e.pointerId === this.penId) {
       e.stopImmediatePropagation();
       this.lastPenTime = e.timeStamp;
+      if (this.swallow) return;
       if (e.pointerType === 'pen') this.app.setSnapHeld('barrel', (e.buttons & 2) === 2);
-      this.app.tool.move(this.ev(e));
+      const ev = this.ev(e);
+      if (this.planeHold && Math.hypot(ev.px[0] - this.planeHold.px[0], ev.px[1] - this.planeHold.px[1]) > PLANE_HOLD_PX) this.disarmPlaneHold();
+      this.app.tool.move(ev);
     } else if (this.onCanvas(e) && this.penId === null) {
       if (e.pointerType === 'pen') this.lastPenTime = e.timeStamp;
       this.app.tool.hover(this.ev(e));
@@ -125,6 +154,8 @@ export class InputRouter {
     e.stopImmediatePropagation();
     this.penId = null;
     this.lastPenTime = e.timeStamp;
+    this.disarmPlaneHold();
+    if (this.swallow) { this.swallow = false; this.app.setSnapHeld('barrel', false); return; }
     if (cancelled) this.app.tool.cancel();
     else this.app.tool.up(this.ev(e));
     this.app.setSnapHeld('barrel', false);

@@ -18,7 +18,6 @@ export interface Segment3 { e: Entity; index: number; a: Vec3; b: Vec3 }
 
 /** Straight segments of lines and polylines (index -1 for a line). */
 export function segmentsOf(e: Entity): Segment3[] {
-  if (e.extrude) return [];
   if (e.type === 'line') return [{ e, index: -1, a: to3D(e.plane, e.a), b: to3D(e.plane, e.b) }];
   if (e.type === 'polyline') {
     const n = e.pts.length;

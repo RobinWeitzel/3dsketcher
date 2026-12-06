@@ -1,23 +1,26 @@
 import { SketchDocument } from './model/document';
-import { History, SetPlane, type Command } from './commands/commands';
+import { History, SetPlane, ReplaceEntities, type Command } from './commands/commands';
+import { regenerate } from './geom/features';
 import { DEFAULT_STYLE, newId, isDimension, type Shape, type Style, type Entity } from './model/types';
 import { expand } from './geom/entities';
 import { Viewport } from './view/viewport';
 import { EntityView } from './view/entityView';
+import { SolidView } from './view/solidView';
 import { PlaneView } from './view/planeView';
 import { Overlay } from './view/overlay';
 import { SnapEngine } from './snap/snap';
 import { Ui } from './ui/ui';
 import { InputRouter } from './input/router';
 import { Storage } from './io/storage';
-import { Frame, presetFrame, rayPlane, to2D, to3D, rotateFrame, offsetFrame, cloneFrame, frameNormal, type PresetName } from './geom/frame';
+import { Frame, presetFrame, rayPlane, to2D, to3D, cloneFrame, frameNormal, type PresetName } from './geom/frame';
 import { dot3, type Vec2 } from './geom/vec';
 import type { Tool, ToolContext } from './tools/tool';
 import { SmartPenTool } from './tools/smartPen';
 import { LineTool, RectTool, CircleTool, ArcTool, EraserTool, MeasureTool } from './tools/drawTools';
 import { PlaneTool } from './tools/planeTool';
 import { SelectTool } from './tools/selectTool';
-import { TrimTool, FilletTool, ExtrudeTool, DimensionTool } from './tools/modelTools';
+import { TrimTool, FilletTool, DimensionTool } from './tools/modelTools';
+import { ExtrudeTool } from './tools/extrudeTool';
 import { Exporter } from './io/export';
 
 export class App {
@@ -25,6 +28,7 @@ export class App {
   readonly history = new History(this.doc);
   readonly vp: Viewport;
   readonly view: EntityView;
+  readonly solid: SolidView;
   readonly overlay: Overlay;
   readonly snap: SnapEngine;
   readonly ctx: ToolContext;
@@ -35,6 +39,8 @@ export class App {
   tool: Tool;
   activeStyle: Style = { ...DEFAULT_STYLE };
   private snapHolds = new Set<string>();
+  /** Tool to return to when the work plane tool closes. */
+  private prevTool = 'pen';
 
   constructor(root: HTMLElement) {
     const vpEl = document.createElement('div');
@@ -44,6 +50,7 @@ export class App {
     new PlaneView(this.doc, this.vp);
     this.overlay = new Overlay(this.vp);
     this.view = new EntityView(this.doc, this.vp, this.overlay);
+    this.solid = new SolidView(this.doc, this.vp, this.view);
     this.snap = new SnapEngine(
       () => this.doc.visibleEntities().filter((e) => !isDimension(e)).flatMap(expand),
       (p) => this.vp.project(p),
@@ -52,6 +59,12 @@ export class App {
     this.doc.subscribe((c) => {
       if (c.type === 'settings' || c.type === 'reset') this.snap.settings = this.snapSettings();
       if (c.type === 'plane' || c.type === 'reset') this.snap.clearInference();
+    });
+
+    // Extrusions follow their sketch: edits to source curves update them in the same undo step.
+    this.history.setRegenerator((doc, changed) => {
+      const r = regenerate(doc.entities, changed);
+      return r.after.length ? new ReplaceEntities(r.before, r.after) : null;
     });
 
     this.ctx = this.makeContext();
@@ -99,6 +112,7 @@ export class App {
       history: app.history,
       vp: app.vp,
       view: app.view,
+      get solid() { return app.solid; },
       overlay: app.overlay,
       snap: app.snap,
       get ui() { return app.ui; },
@@ -124,6 +138,8 @@ export class App {
         plane: cloneFrame(app.doc.activePlane), style: style ?? { ...app.activeStyle },
       }) as Entity,
       run: (cmd) => app.run(cmd),
+      enterPlaneMode: () => { if (app.tool.id !== 'plane') app.setTool('plane'); },
+      endPlaneMode: () => app.leavePlaneMode(),
     };
   }
 
@@ -142,6 +158,9 @@ export class App {
   setTool(id: string) {
     const t = this.tools[id];
     if (!t) return;
+    // The plane tool is momentary: choosing it again goes back to where you were.
+    if (id === 'plane' && this.tool.id === 'plane') { this.leavePlaneMode(); return; }
+    if (id === 'plane') this.prevTool = this.tool.id;
     this.tool.deactivate();
     this.tool = t;
     t.activate();
@@ -178,14 +197,28 @@ export class App {
     this.ui.toast(`${name[0].toUpperCase()}${name.slice(1)} plane`);
   }
 
-  rotatePlane(axis: 'x' | 'y' | 'n', deg: number) {
-    this.applyPlane(rotateFrame(this.doc.activePlane, axis, (deg * Math.PI) / 180));
+  leavePlaneMode() {
+    if (this.tool.id !== 'plane') return;
+    const back = this.prevTool && this.prevTool !== 'plane' ? this.prevTool : 'pen';
+    this.setTool(back);
   }
 
-  async offsetPlanePrompt() {
-    const v = await this.ui.askNumber('Offset plane along its normal', this.doc.settings.gridStep, 'mm');
-    if (v == null || v === 0) return;
-    this.applyPlane(offsetFrame(this.doc.activePlane, v));
+  /**
+   * Shortcut from drawing tools: press and hold on a face to put the plane on it.
+   * Returns false (and changes nothing) if there is no face or the plane is already there.
+   */
+  planeFromHold(px: Vec2): boolean {
+    const hit = this.view.pickFace(px);
+    if (!hit) return false;
+    const plane = this.tools.plane as PlaneTool;
+    const pl = plane.facePlacement(hit.face, hit.p, hit.normal);
+    if (!pl) return false;
+    this.tool.cancel();
+    this.view.clearPreview();
+    this.overlay.clear();
+    plane.place(pl, false);
+    if (navigator.vibrate) navigator.vibrate(15);
+    return true;
   }
 
   newSketch() {

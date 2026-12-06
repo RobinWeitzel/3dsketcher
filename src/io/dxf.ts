@@ -11,6 +11,7 @@ import { expand } from '../geom/entities';
 import { toPlane } from '../snap/snap';
 import type { Entity, Layer } from '../model/types';
 import { coplanar } from '../geom/frame';
+import { slice, type SolidMesh } from '../geom/solid';
 
 export const toCad = (p: Vec3): Vec3 => [p[0], -p[2], p[1]];
 
@@ -150,18 +151,29 @@ function emitEntity(em: Emit, e: Entity, layer: string, map: (p: Vec3) => Vec3) 
   }
 }
 
-export interface DxfInput { entities: Entity[]; layers: Layer[] }
+export interface DxfInput {
+  entities: Entity[];
+  layers: Layer[];
+  /** Evaluated solid: its edges (world), and the mesh for sections. */
+  solid?: { edges: [Vec3, Vec3][]; mesh: SolidMesh };
+  /** Sketch curves used up by extrusions (hidden in the app, left out of the export). */
+  consumed?: Set<string>;
+}
 
-/** Full 3D model, Z-up, mm. Extrusions are written as their edges. */
+const skip = (input: DxfInput, e: Entity) => e.type === 'extrusion' || !!input.consumed?.has(e.id);
+
+/** Full 3D model, Z-up, mm. Solids are written as their edges on a 'Solid' layer. */
 export function dxf3D(input: DxfInput): string {
   const w = new Writer();
   const names = new Map(input.layers.map((l) => [l.id, layerName(l.name)]));
   const visible = new Set(input.layers.filter((l) => l.visible).map((l) => l.id));
-  const used = [...new Set([...names.values(), 'Dimensions'])];
+  const solidEdges = input.solid?.edges ?? [];
+  const used = [...new Set([...names.values(), 'Dimensions', ...(solidEdges.length ? ['Solid'] : [])])];
   header(w, used);
   const em = emitter(w);
+  for (const [a, b] of solidEdges) em.line('Solid', toCad(a), toCad(b));
   for (const e of input.entities) {
-    if (!visible.has(e.layerId)) continue;
+    if (!visible.has(e.layerId) || skip(input, e)) continue;
     const layer = e.type === 'dimLinear' || e.type === 'dimRadial' ? 'Dimensions' : names.get(e.layerId) ?? '0';
     for (const part of expand(e)) emitEntity(em, part, layer, toCad);
   }
@@ -177,13 +189,20 @@ export function dxfPlane(input: DxfInput, plane: Frame): { text: string; count: 
   const w = new Writer();
   const names = new Map(input.layers.map((l) => [l.id, layerName(l.name)]));
   const visible = new Set(input.layers.filter((l) => l.visible).map((l) => l.id));
-  header(w, [...new Set([...names.values(), 'Dimensions'])]);
+  const section = input.solid ? slice(input.solid.mesh, plane) : [];
+  header(w, [...new Set([...names.values(), 'Dimensions', ...(section.length ? ['Section'] : [])])]);
   const em = emitter(w);
   // Output frame: the work plane becomes XY.
   const flat: Frame = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0] };
   let count = 0;
+  // Where the work plane cuts the solid.
+  for (const loop of section) {
+    const closed = loop.length > 2 && Math.hypot(loop[0][0] - loop[loop.length - 1][0], loop[0][1] - loop[loop.length - 1][1]) < 1e-6;
+    em.poly('Section', (closed ? loop.slice(0, -1) : loop).map((p) => [p[0], p[1], 0] as Vec3), closed);
+    count++;
+  }
   for (const e of input.entities) {
-    if (!visible.has(e.layerId)) continue;
+    if (!visible.has(e.layerId) || skip(input, e)) continue;
     const layer = e.type === 'dimLinear' || e.type === 'dimRadial' ? 'Dimensions' : names.get(e.layerId) ?? '0';
     for (const part of expand(e)) {
       if (!coplanar(part.plane, plane)) continue;

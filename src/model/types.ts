@@ -16,8 +16,6 @@ interface Base {
   /** Work plane the 2D parameters are expressed in. */
   plane: Frame;
   style: Style;
-  /** Extruded along the plane normal by this distance (mm), if set. */
-  extrude?: number;
 }
 
 export type BaseFields = Base;
@@ -37,6 +35,40 @@ export interface DimLinearEntity extends Base { type: 'dimLinear'; a: Vec2; b: V
 /** Radius / diameter dimension of a circle or arc, leader at `angle`. */
 export interface DimRadialEntity extends Base { type: 'dimRadial'; c: Vec2; r: number; angle: number; diameter: boolean }
 
+export type ExtrudeOp = 'add' | 'cut' | 'surface';
+
+/** How far an extrusion goes, measured along its plane's normal. */
+export type Extent =
+  | { type: 'depth'; d: number }
+  | { type: 'symmetric'; d: number }
+  | { type: 'throughAll'; dir: 1 | -1 };
+
+/** One loop of an extrusion profile, in the extrusion's plane coordinates. */
+export interface ProfileLoop {
+  pts: Vec2[];
+  /** Set when the loop is exactly one circle (for clean snapping). */
+  circle?: { c: Vec2; r: number };
+}
+
+/**
+ * An extrusion feature. Its profile is a region found from sketch entities
+ * (`sources`); `loops` caches that region (outer loop CCW first, then holes)
+ * and is kept up to date when the sketch changes (see geom/features.ts).
+ * Surfaces extrude one open path (`closed` false).
+ */
+export interface ExtrusionEntity extends Base {
+  type: 'extrusion';
+  op: ExtrudeOp;
+  extent: Extent;
+  sources: string[];
+  /** A point inside the region, used to find it again after sketch edits. */
+  seed: Vec2;
+  loops: ProfileLoop[];
+  closed: boolean;
+  /** The sketch no longer forms the region; the cached loops are used. */
+  broken?: boolean;
+}
+
 export type Entity =
   | LineEntity
   | PolylineEntity
@@ -45,7 +77,8 @@ export type Entity =
   | SplineEntity
   | FreehandEntity
   | DimLinearEntity
-  | DimRadialEntity;
+  | DimRadialEntity
+  | ExtrusionEntity;
 
 export type EntityType = Entity['type'];
 
@@ -58,7 +91,10 @@ export type Shape =
   | Omit<SplineEntity, keyof Base>
   | Omit<FreehandEntity, keyof Base>
   | Omit<DimLinearEntity, keyof Base>
-  | Omit<DimRadialEntity, keyof Base>;
+  | Omit<DimRadialEntity, keyof Base>
+  | Omit<ExtrusionEntity, keyof Base>;
+
+export const isFeature = (s: { type: string }): boolean => s.type === 'extrusion';
 
 export const isDimension = (s: { type: string }): boolean => s.type === 'dimLinear' || s.type === 'dimRadial';
 
@@ -85,6 +121,8 @@ export interface Settings {
   handedness: 'right' | 'left';
   /** How extruded solids are shown. */
   viewStyle: 'wire' | 'hidden' | 'shaded';
+  /** Press and hold on a face in a drawing tool to put the work plane there. */
+  planeShortcut: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -95,6 +133,7 @@ export const DEFAULT_SETTINGS: Settings = {
   recognize: true,
   handedness: 'right',
   viewStyle: 'hidden',
+  planeShortcut: true,
 };
 
 export const DEFAULT_STYLE: Style = { kind: 'solid', weight: 2, color: '#1f2933' };

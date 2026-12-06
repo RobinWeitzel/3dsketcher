@@ -1,6 +1,7 @@
 import type { App } from '../app';
 import type { Entity, Layer, NamedPlane, Settings } from '../model/types';
-import { DEFAULT_SETTINGS } from '../model/types';
+import { DEFAULT_SETTINGS, newId } from '../model/types';
+import { migrateLegacy } from '../geom/features';
 import type { Frame } from '../geom/frame';
 import { entityPolylines } from '../view/entityView';
 
@@ -47,7 +48,8 @@ export class Storage {
     const d = this.app.doc;
     this.app.tool.cancel();
     d.entities.clear();
-    for (const e of f.entities) d.entities.set(e.id, e);
+    // Older files stored extrusions on the profile itself.
+    for (const e of f.entities) for (const x of migrateLegacy(e, () => newId())) d.entities.set(x.id, x);
     d.layers = f.layers?.length ? f.layers : d.layers;
     d.activeLayerId = d.layers.some((l) => l.id === f.activeLayerId) ? f.activeLayerId : d.layers[0].id;
     d.planes = f.planes ?? [];
@@ -113,7 +115,18 @@ export class Storage {
   exportObj() {
     const lines: string[] = ['# 3D Sketcher export, units: mm'];
     let v = 1;
+    // Solid faces (Y up, as in the app).
+    const solid = this.app.solid;
+    solid.rebuild();
+    const m = solid.mesh;
+    if (m.tris.length) {
+      lines.push('o solid');
+      for (let i = 0; i < m.pos.length; i += 3) lines.push(`v ${m.pos[i].toFixed(4)} ${m.pos[i + 1].toFixed(4)} ${m.pos[i + 2].toFixed(4)}`);
+      for (let i = 0; i < m.tris.length; i += 3) lines.push(`f ${m.tris[i] + v} ${m.tris[i + 1] + v} ${m.tris[i + 2] + v}`);
+      v += m.pos.length / 3;
+    }
     for (const e of this.app.doc.visibleEntities()) {
+      if (e.type === 'extrusion' || this.app.view.isConsumed(e.id)) continue;
       lines.push(`o ${e.type}_${e.id}`);
       for (const pts of entityPolylines(e)) {
         for (const p of pts) lines.push(`v ${p[0].toFixed(4)} ${p[1].toFixed(4)} ${p[2].toFixed(4)}`);

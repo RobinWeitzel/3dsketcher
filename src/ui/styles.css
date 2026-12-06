@@ -176,3 +176,23 @@ button { font: inherit; color: inherit; }
   border-right-color: currentColor; border-bottom-color: currentColor; opacity: 0.45;
 }
 .flyout { position: absolute; display: flex; gap: 2px; padding: 5px; z-index: 40; }
+
+/* Work plane ghosts and gizmo */
+.overlay .ghost { fill: rgba(37, 99, 235, 0.13); stroke: #2563eb; stroke-width: 1.6; stroke-dasharray: 6 4; }
+.overlay .ghost-arrow { fill: none; stroke: #2563eb; stroke-width: 2; }
+.overlay .hinge { fill: none; stroke: #ea580c; stroke-width: 3; stroke-linecap: round; opacity: 0.9; }
+.overlay .hinge-hover { fill: none; stroke: #ea580c; stroke-width: 3; stroke-dasharray: 6 4; }
+.overlay .giz-arrow { fill: none; stroke: #2563eb; stroke-width: 3; stroke-linecap: round; }
+.overlay .giz-arc { fill: none; stroke: #ea580c; stroke-width: 3; stroke-linecap: round; }
+.overlay .giz-arc-was { fill: none; stroke: #94a3b8; stroke-width: 1.5; stroke-dasharray: 4 4; }
+.overlay .knob { fill: #fff; stroke-width: 2.5; }
+.overlay .knob.blue { stroke: #2563eb; }
+.overlay .knob.orange { stroke: #ea580c; }
+.overlay .knob.hot { fill: #fde68a; }
+.keypad-choices { margin-bottom: 8px; }
+.keypad-choices .seg { width: 100%; display: flex; }
+.keypad-choices .seg button { flex: 1; }
+.overlay .ghost.cut { fill: rgba(220, 38, 38, 0.13); stroke: #dc2626; }
+.keypad .seg { display: flex; background: rgba(15, 23, 42, 0.05); border-radius: 10px; padding: 3px; gap: 3px; }
+.keypad .seg button { border: none; background: transparent; border-radius: 8px; height: 36px; padding: 0 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.keypad .seg button.active { background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); color: var(--accent); }

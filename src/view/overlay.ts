@@ -12,6 +12,10 @@ export interface OverlayState {
   dots?: Vec3[];
   /** Screen-space polyline (e.g. a selection lasso), in canvas px. */
   lasso?: Vec2[];
+  /** 3D polylines / polygons styled by CSS class (plane ghosts, gizmo parts). */
+  polys?: { pts: Vec3[]; closed?: boolean; cls: string; holes?: Vec3[][] }[];
+  /** Round handles. */
+  knobs?: { at: Vec3; cls: string }[];
 }
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -36,6 +40,7 @@ export class Overlay {
   private svg: SVGSVGElement;
   private state: OverlayState = {};
   private staticLabels: OverlayLabel[] = [];
+  private live: (() => OverlayState) | null = null;
 
   constructor(private vp: Viewport) {
     this.svg = document.createElementNS(NS, 'svg');
@@ -48,10 +53,41 @@ export class Overlay {
   /** Persistent labels (dimension texts), independent of tool state. */
   setStatic(labels: OverlayLabel[]) { this.staticLabels = labels; }
   clear() { this.state = {}; }
+  /** State rebuilt every frame (e.g. a gizmo that follows the camera), drawn under the tool state. */
+  setLive(fn: (() => OverlayState) | null) { this.live = fn; }
+
+  private renderShapes(s: OverlayState, parts: string[]) {
+    for (const pl of s.polys ?? []) {
+      const pts: Vec2[] = [];
+      let ok = true;
+      for (const p of pl.pts) {
+        const q = this.vp.project(p);
+        if (!q) { ok = false; break; }
+        pts.push(q);
+      }
+      if (!ok || pts.length < 2) continue;
+      if (pl.holes?.length) {
+        // Filled area with holes: one path, even-odd fill.
+        const loops = [pts, ...pl.holes.map((h) => h.map((p) => this.vp.project(p)).filter(Boolean) as Vec2[])];
+        const d = loops.filter((l) => l.length > 2).map((l) => `M${l.map((p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' L')} Z`).join(' ');
+        parts.push(`<path class="${pl.cls}" fill-rule="evenodd" d="${d}"/>`);
+        continue;
+      }
+      const attr = pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+      parts.push(pl.closed ? `<polygon class="${pl.cls}" points="${attr}"/>` : `<polyline class="${pl.cls}" points="${attr}"/>`);
+    }
+    for (const k of s.knobs ?? []) {
+      const p = this.vp.project(k.at);
+      if (p) parts.push(`<circle class="knob ${k.cls}" cx="${p[0]}" cy="${p[1]}" r="8"/>`);
+    }
+  }
 
   private render() {
     const s = this.state;
     const parts: string[] = [];
+    const live = this.live?.();
+    if (live) this.renderShapes(live, parts);
+    this.renderShapes(s, parts);
     for (const lb of this.staticLabels) {
       const p = this.vp.project(lb.at);
       if (!p) continue;
@@ -77,7 +113,7 @@ export class Overlay {
       const p = this.vp.project(s.marker.at);
       if (p) parts.push(marker(p, s.marker.kind));
     }
-    for (const lb of s.labels ?? []) {
+    for (const lb of [...(live?.labels ?? []), ...(s.labels ?? [])]) {
       const p = this.vp.project(lb.at);
       if (!p) continue;
       const x = p[0] + (lb.dx ?? 16), y = p[1] + (lb.dy ?? -18);
