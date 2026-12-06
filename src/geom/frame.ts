@@ -150,3 +150,49 @@ export function snapDirToAxis(d: Vec3, tolDeg = 3): Vec3 {
   for (const a of axes) if (dot3(d, a) > cosTol) return a;
   return d;
 }
+
+/** Rotate a frame about the 3D line through `p` with unit direction `d`. */
+export function rotateAboutLine(f: Frame, p: Vec3, d: Vec3, angle: number): Frame {
+  const k = norm3(d);
+  return {
+    origin: clean3(add3(p, rotateAxis3(sub3(f.origin, p), k, angle))),
+    x: clean3(norm3(rotateAxis3(f.x, k, angle))),
+    y: clean3(norm3(rotateAxis3(f.y, k, angle))),
+  };
+}
+
+/** Same plane, seen from the other side (u mirrored, v kept). */
+export function flipFrame(f: Frame): Frame {
+  return { origin: [...f.origin], x: scale3(f.x, -1), y: [...f.y] };
+}
+
+/**
+ * Turn the frame about its normal so one in-plane axis runs along `dir`
+ * (projected into the plane). Of the four choices, the one closest to the
+ * current u axis wins, so the grid doesn't jump around needlessly.
+ */
+export function alignInPlane(f: Frame, dir: Vec3): Frame {
+  const n = frameNormal(f);
+  const d0 = sub3(dir, scale3(n, dot3(dir, n)));
+  if (len3(d0) < 1e-9) return f;
+  const d = norm3(d0);
+  const p = cross3(n, d);
+  const cands: Vec3[] = [d, scale3(d, -1), p, scale3(p, -1)];
+  let x = cands[0];
+  for (const c of cands) if (dot3(c, f.x) > dot3(x, f.x)) x = c;
+  return { origin: [...f.origin], x: clean3(x), y: clean3(norm3(cross3(n, x))) };
+}
+
+/**
+ * Orient a new plane for comfortable drawing: its v axis points up (world +Y)
+ * where possible, and its normal faces the camera.
+ */
+export function alignToView(f: Frame, cam: Vec3): Frame {
+  let { x, y } = f;
+  // v up: flipping y alone would mirror the frame, so flip x too (180° turn about the normal).
+  if (y[1] < -1e-6) { x = scale3(x, -1); y = scale3(y, -1); }
+  const g: Frame = { origin: f.origin, x, y };
+  if (dot3(sub3(cam, f.origin), frameNormal(g)) >= 0) return g;
+  // Face the camera: mirror the u axis (normal flips, v stays up).
+  return { origin: f.origin, x: scale3(x, -1), y };
+}

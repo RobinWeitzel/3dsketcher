@@ -154,8 +154,6 @@ export class Ui implements UiServices {
       this.topbar.append(b);
     }
     this.topbar.append(
-      button({ icon: 'offset', title: 'Offset plane by a distance', onTap: () => this.app.offsetPlanePrompt() }),
-      button({ icon: 'rotate', title: 'Rotate plane', onTap: (e) => this.openRotate(e.currentTarget as HTMLElement) }),
       button({ icon: 'bookmark', title: 'Saved planes', onTap: (e) => this.openPlanes(e.currentTarget as HTMLElement) }),
       h('div', { class: 'sep' }),
       button({ icon: 'lookAt', title: 'Look straight at the plane', onTap: () => this.app.vp.lookAtPlane(this.app.doc.activePlane) }),
@@ -246,7 +244,7 @@ export class Ui implements UiServices {
     const t = this.app.tool;
     const btns = t.contextButtons?.() ?? [];
     for (const b of btns) {
-      const el = button({ icon: b.icon, text: b.label, title: b.label, onTap: () => { b.run(); this.refresh(); } });
+      const el = button({ icon: b.icon || undefined, text: b.label, title: b.label, onTap: () => { b.run(); this.refresh(); } });
       el.classList.toggle('active', !!b.active);
       this.context.append(el);
     }
@@ -316,27 +314,6 @@ export class Ui implements UiServices {
     };
     const rebuild = () => { if (this.popover) { this.popover.innerHTML = ''; this.popover.append(build()); } this.refresh(); };
     this.openPopover(anchor, build());
-  }
-
-  private openRotate(anchor: HTMLElement) {
-    const app = this.app;
-    const box = h('div', {});
-    box.append(h('h4', {}, 'Rotate plane about its'));
-    const rows: [string, 'x' | 'y' | 'n', string][] = [['Red axis (u)', 'x', '#dc2626'], ['Green axis (v)', 'y', '#16a34a'], ['Normal', 'n', '#2563eb']];
-    for (const [label, axis, color] of rows) {
-      const r = h('div', { class: 'num' }, h('span', { style: { color } }, label));
-      for (const deg of [-90, -15, 15, 90]) {
-        const b = button({ text: `${deg > 0 ? '+' : ''}${deg}°`, title: `${deg}°`, onTap: () => app.rotatePlane(axis, deg) });
-        r.append(b);
-      }
-      box.append(r);
-    }
-    box.append(h('div', { class: 'row' }, button({ text: 'Custom angle…', title: 'Custom angle', onTap: async () => {
-      this.closePopover();
-      const v = await this.askNumber('Rotate about red axis', 30, '°');
-      if (v != null) app.rotatePlane('x', v);
-    } })));
-    this.openPopover(anchor, box);
   }
 
   private openPlanes(anchor: HTMLElement) {
@@ -440,6 +417,8 @@ export class Ui implements UiServices {
         h('div', { class: 'row' }, this.seg<number>([[1, '1'], [5, '5'], [10, '10'], [25, '25'], [50, '50 mm']], s.gridStep, (v) => { app.doc.updateSettings({ gridStep: v }); rebuild(); })),
         h('h4', {}, 'Angle snap'),
         h('div', { class: 'row' }, this.seg<number>([[5, '5°'], [15, '15°'], [30, '30°'], [45, '45°']], s.angleStep, (v) => { app.doc.updateSettings({ angleStep: v }); rebuild(); })),
+        h('h4', {}, 'Hold on a face while drawing'),
+        h('div', { class: 'row' }, this.seg<boolean>([[true, 'Moves the plane'], [false, 'Off']], s.planeShortcut, (v) => { app.doc.updateSettings({ planeShortcut: v }); rebuild(); })),
         h('h4', {}, 'Drawing hand'),
         h('div', { class: 'row' }, this.seg<'right' | 'left'>([['right', 'Right'], ['left', 'Left']], s.handedness, (v) => { app.doc.updateSettings({ handedness: v }); rebuild(); })),
         h('h4', {}, 'Gestures'),

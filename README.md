@@ -26,7 +26,9 @@ what is already there. Move the plane onto existing geometry to build up 3D shap
 | Dimension | D | Tap two points then place the dimension line; or tap a circle/arc for Ø/R. Drag the label dot with Select to move it. |
 | Eraser | E | Touch or swipe across lines. |
 | Measure | M | Distance between two points in 3D. |
-| Work plane | W | Tap a point → move the plane there. Tap a line or rectangle edge → stand the plane up on it (tap again: flat, then cross-section). Tap a circle/arc → use its plane. Drag → offset along the normal. "3 points" → plane through three points. |
+| Work plane | W | Tap what you want to draw on; a ghost shows the result first. **Face** (side/top of an extrusion, inside of a closed shape) → plane on it. **Edge** → the face next to it, or a wall standing on it (pop-up: Face / Wall / Flat / Cross-section / Flip). **Point** → plane moves through it. Then it returns to your previous tool. To fine-tune: drag the blue arrow to offset, drag the orange arc to swing the plane about the orange hinge (snaps to angle steps, horizontal/vertical, through points, parallel to faces); tap either handle to type a value. Tap the red/green axis to make it the hinge. "3 points" → plane through three points. |
+
+In the drawing tools, **press and hold on a face** (without moving) to put the work plane there (Menu ▸ can turn this off).
 
 After drawing, **Set size** opens a keypad for exact lengths/diameters/widths.
 
@@ -54,7 +56,7 @@ corner, or Alt on a keyboard) to draw without snapping.
 
 - 1 finger: orbit · 2 fingers: pan/zoom
 - 2-finger tap: undo · 3-finger tap: redo
-- Top bar: Top/Front/Right planes, offset, rotate, saved planes, look at plane, 3D view, orthographic
+- Top bar: Top/Front/Right planes, saved planes, look at plane, 3D view, orthographic
 - Mouse: right drag orbits, middle drag pans, wheel zooms
 
 ## Development

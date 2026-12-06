@@ -10,7 +10,7 @@ import { SnapEngine } from './snap/snap';
 import { Ui } from './ui/ui';
 import { InputRouter } from './input/router';
 import { Storage } from './io/storage';
-import { Frame, presetFrame, rayPlane, to2D, to3D, rotateFrame, offsetFrame, cloneFrame, frameNormal, type PresetName } from './geom/frame';
+import { Frame, presetFrame, rayPlane, to2D, to3D, cloneFrame, frameNormal, type PresetName } from './geom/frame';
 import { dot3, type Vec2 } from './geom/vec';
 import type { Tool, ToolContext } from './tools/tool';
 import { SmartPenTool } from './tools/smartPen';
@@ -35,6 +35,8 @@ export class App {
   tool: Tool;
   activeStyle: Style = { ...DEFAULT_STYLE };
   private snapHolds = new Set<string>();
+  /** Tool to return to when the work plane tool closes. */
+  private prevTool = 'pen';
 
   constructor(root: HTMLElement) {
     const vpEl = document.createElement('div');
@@ -124,6 +126,8 @@ export class App {
         plane: cloneFrame(app.doc.activePlane), style: style ?? { ...app.activeStyle },
       }) as Entity,
       run: (cmd) => app.run(cmd),
+      enterPlaneMode: () => { if (app.tool.id !== 'plane') app.setTool('plane'); },
+      endPlaneMode: () => app.leavePlaneMode(),
     };
   }
 
@@ -142,6 +146,9 @@ export class App {
   setTool(id: string) {
     const t = this.tools[id];
     if (!t) return;
+    // The plane tool is momentary: choosing it again goes back to where you were.
+    if (id === 'plane' && this.tool.id === 'plane') { this.leavePlaneMode(); return; }
+    if (id === 'plane') this.prevTool = this.tool.id;
     this.tool.deactivate();
     this.tool = t;
     t.activate();
@@ -178,14 +185,28 @@ export class App {
     this.ui.toast(`${name[0].toUpperCase()}${name.slice(1)} plane`);
   }
 
-  rotatePlane(axis: 'x' | 'y' | 'n', deg: number) {
-    this.applyPlane(rotateFrame(this.doc.activePlane, axis, (deg * Math.PI) / 180));
+  leavePlaneMode() {
+    if (this.tool.id !== 'plane') return;
+    const back = this.prevTool && this.prevTool !== 'plane' ? this.prevTool : 'pen';
+    this.setTool(back);
   }
 
-  async offsetPlanePrompt() {
-    const v = await this.ui.askNumber('Offset plane along its normal', this.doc.settings.gridStep, 'mm');
-    if (v == null || v === 0) return;
-    this.applyPlane(offsetFrame(this.doc.activePlane, v));
+  /**
+   * Shortcut from drawing tools: press and hold on a face to put the plane on it.
+   * Returns false (and changes nothing) if there is no face or the plane is already there.
+   */
+  planeFromHold(px: Vec2): boolean {
+    const hit = this.view.pickFace(px);
+    if (!hit) return false;
+    const plane = this.tools.plane as PlaneTool;
+    const pl = plane.facePlacement(hit.face, hit.p);
+    if (!pl) return false;
+    this.tool.cancel();
+    this.view.clearPreview();
+    this.overlay.clear();
+    plane.place(pl, false);
+    if (navigator.vibrate) navigator.vibrate(15);
+    return true;
   }
 
   newSketch() {

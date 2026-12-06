@@ -85,6 +85,8 @@ export interface Settings {
   handedness: 'right' | 'left';
   /** How extruded solids are shown. */
   viewStyle: 'wire' | 'hidden' | 'shaded';
+  /** Press and hold on a face in a drawing tool to put the work plane there. */
+  planeShortcut: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -95,6 +97,7 @@ export const DEFAULT_SETTINGS: Settings = {
   recognize: true,
   handedness: 'right',
   viewStyle: 'hidden',
+  planeShortcut: true,
 };
 
 export const DEFAULT_STYLE: Style = { kind: 'solid', weight: 2, color: '#1f2933' };

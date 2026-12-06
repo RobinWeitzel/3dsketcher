@@ -54,6 +54,10 @@ export interface ToolContext {
   /** Wrap a shape as an entity on the active plane/layer with the active style. */
   entity(shape: Shape, style?: Style): Entity;
   run(cmd: Command): void;
+  /** Open the work plane tool, remembering the current tool. */
+  enterPlaneMode(): void;
+  /** Leave the work plane tool, back to the tool it was opened from. */
+  endPlaneMode(): void;
 }
 
 export interface ToolButton {
@@ -79,6 +83,8 @@ export interface Tool {
   cancel(): void;
   /** Extra buttons for the context bar. */
   contextButtons?(): ToolButton[];
+  /** True while a multi-step shape is in progress (blocks the hold-on-face plane shortcut). */
+  busy?(): boolean;
 }
 
 export function fmt(mm: number): string {

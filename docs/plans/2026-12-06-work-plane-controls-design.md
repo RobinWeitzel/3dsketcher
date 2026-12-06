@@ -1,6 +1,13 @@
 # Work plane controls rework — design
 
-Status: **proposal, not implemented yet.**
+Status: **implemented** (phases A–D), with these decisions:
+
+- Placing a plane returns to the previous tool right away. Fine-tuning
+  happens by reopening the tool ("Adjust" in the pop-up, or W).
+- The press-and-hold-on-a-face shortcut is on in drawing tools (Menu can turn
+  it off).
+- Fingers stay camera-only.
+- Not done: the solid outline around the plane (3.6).
 
 ## 1. Why the current controls feel hard
 

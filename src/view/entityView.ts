@@ -9,6 +9,7 @@ import { dimGraphics } from '../geom/dims';
 import { expand, strokes, isClosed } from '../geom/entities';
 import { Frame, to3D, planeDistance, frameNormal } from '../geom/frame';
 import { dot3, sub3, add3, scale3, type Vec2, type Vec3 } from '../geom/vec';
+import { entityFaces, rayFaces, type Face } from '../geom/faces';
 import type { Viewport } from './viewport';
 import type { Overlay, OverlayLabel } from './overlay';
 
@@ -125,6 +126,10 @@ interface Item {
   hidden: LineSegments2 | null;
   faces: THREE.Mesh | null;
   polys: Vec3[][];
+  /** Straight 3D edges (lines, polyline sides, extrusion edges). */
+  segs: [Vec3, Vec3][];
+  /** Faces for snapping the work plane. */
+  solidFaces: Face[];
   min: number;
   max: number;
 }
@@ -207,7 +212,7 @@ export class EntityView {
       hidden.renderOrder = 5;
       group.add(hidden);
     }
-    const item: Item = { e, group, edges, hidden, faces, polys, min: 0, max: 0 };
+    const item: Item = { e, group, edges, hidden, faces, polys, segs: straightEdges(e), solidFaces: entityFaces(e), min: 0, max: 0 };
     this.computeDistance(item);
     this.items.set(e.id, item);
     this.group.add(group);
@@ -284,6 +289,45 @@ export class EntityView {
     return best;
   }
 
+  /** Nearest face of visible geometry under the pen. */
+  pickFace(screen: Vec2): { face: Face; p: Vec3; e: Entity } | null {
+    const r = this.vp.ray(screen);
+    let best: { face: Face; p: Vec3; e: Entity; t: number } | null = null;
+    for (const it of this.items.values()) {
+      if (!it.group.visible || !it.solidFaces.length) continue;
+      const h = rayFaces(it.solidFaces, r.origin, r.dir);
+      if (h && (!best || h.t < best.t)) best = { ...h, e: it.e };
+    }
+    return best;
+  }
+
+  /** Faces of one entity. */
+  facesOf(id: string): Face[] {
+    return this.items.get(id)?.solidFaces ?? [];
+  }
+
+  /** Nearest straight edge within tolPx, with the point on it nearest the pen. */
+  pickEdge(screen: Vec2, tolPx: number): { e: Entity; a: Vec3; b: Vec3; near: Vec3 } | null {
+    let best: { e: Entity; a: Vec3; b: Vec3; near: Vec3 } | null = null;
+    let bd = tolPx;
+    for (const it of this.items.values()) {
+      if (!it.group.visible || isDimension(it.e)) continue;
+      for (const [a, b] of it.segs) {
+        const sa = this.vp.project(a), sb = this.vp.project(b);
+        if (!sa || !sb) continue;
+        const d = segDist(screen, sa, sb);
+        if (d < bd) {
+          bd = d;
+          const dx = sb[0] - sa[0], dy = sb[1] - sa[1];
+          const l2 = dx * dx + dy * dy;
+          const t = l2 > 0 ? Math.max(0, Math.min(1, ((screen[0] - sa[0]) * dx + (screen[1] - sa[1]) * dy) / l2)) : 0;
+          best = { e: it.e, a, b, near: add3(a, scale3(sub3(b, a), t)) };
+        }
+      }
+    }
+    return best;
+  }
+
   /** Visible entities whose drawing lies entirely inside a screen polygon. */
   inside(poly: Vec2[]): Entity[] {
     const out: Entity[] = [];
@@ -327,6 +371,19 @@ export class EntityView {
       (c as LineSegments2).geometry.dispose();
     }
   }
+}
+
+function straightEdges(e: Entity): [Vec3, Vec3][] {
+  if (isDimension(e)) return [];
+  const out: [Vec3, Vec3][] = [];
+  for (const part of expand(e)) {
+    if (part.type === 'line') out.push([to3D(part.plane, part.a), to3D(part.plane, part.b)]);
+    else if (part.type === 'polyline') {
+      const n = part.pts.length;
+      for (let i = 0; i < (part.closed ? n : n - 1); i++) out.push([to3D(part.plane, part.pts[i]), to3D(part.plane, part.pts[(i + 1) % n])]);
+    }
+  }
+  return out;
 }
 
 function segDist(p: Vec2, a: Vec2, b: Vec2): number {

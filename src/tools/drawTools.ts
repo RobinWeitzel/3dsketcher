@@ -37,6 +37,7 @@ export class LineTool implements Tool {
 
   constructor(private ctx: ToolContext) {}
 
+  busy() { return this.last !== null; }
   hint() {
     return this.last ? 'Tap the next point · tap the last point again to finish' : 'Tap or drag to start a line';
   }
@@ -136,6 +137,7 @@ abstract class MultiPointTool implements Tool {
 
   activate() {}
   deactivate() { this.cancel(); }
+  busy() { return this.pts.length > 0; }
   cancel() {
     this.pts = [];
     this.pressed = false;
