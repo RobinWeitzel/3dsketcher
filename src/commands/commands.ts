@@ -66,16 +66,44 @@ export class Batch implements Command {
   undo(doc: SketchDocument) { for (let i = this.cmds.length - 1; i >= 0; i--) this.cmds[i].undo(doc); }
 }
 
+/** Follow-up edits a command implies (e.g. features updating after their sketch changed). */
+export type Regenerator = (doc: SketchDocument, changed: Set<string>) => Command | null;
+
+/** A command that has already been applied: `do` is a no-op the first time. */
+class Done implements Command {
+  label: string;
+  private first = true;
+  constructor(private cmd: Command) { this.label = cmd.label; }
+  do(doc: SketchDocument) { if (this.first) { this.first = false; return; } this.cmd.do(doc); }
+  undo(doc: SketchDocument) { this.first = false; this.cmd.undo(doc); }
+}
+
 export class History {
   private undoStack: Command[] = [];
   private redoStack: Command[] = [];
   private listeners = new Set<() => void>();
+  private regen: Regenerator | null = null;
 
   constructor(private doc: SketchDocument, private limit = 500) {}
 
+  setRegenerator(fn: Regenerator) { this.regen = fn; }
+
   execute(cmd: Command): void {
     if (cmd instanceof SetPlane && cmd.isNoop) return;
+    const changed = new Set<string>();
+    const off = this.doc.subscribe((c) => {
+      if (c.type === 'entities') for (const e of [...c.added, ...c.removed, ...c.updated]) changed.add(e.id);
+    });
     cmd.do(this.doc);
+    off();
+    if (changed.size && this.regen) {
+      // Applied now and undone together with the command.
+      const follow = this.regen(this.doc, changed);
+      if (follow) {
+        follow.do(this.doc);
+        cmd = new Batch(cmd.label, [new Done(cmd), follow]);
+      }
+    }
     this.undoStack.push(cmd);
     if (this.undoStack.length > this.limit) this.undoStack.shift();
     this.redoStack = [];

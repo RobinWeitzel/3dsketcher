@@ -24,7 +24,7 @@ type Target =
   | { kind: 'edge'; e: Entity; a: Vec3; b: Vec3; near: Vec3 }
   | { kind: 'shape'; e: Entity }
   | { kind: 'axis'; axis: 'u' | 'v' }
-  | { kind: 'face'; face: Face; p: Vec3 };
+  | { kind: 'face'; face: Face; p: Vec3; n?: Vec3 };
 
 export interface Placement {
   frame: Frame;
@@ -187,7 +187,7 @@ export class PlaneTool implements Tool {
     const ax = this.axisHit(px);
     if (ax) return { kind: 'axis', axis: ax };
     const fh = ctx.view.pickFace(px);
-    if (fh) return { kind: 'face', face: fh.face, p: fh.p };
+    if (fh) return { kind: 'face', face: fh.face, p: fh.p, n: fh.normal };
     return null;
   }
 
@@ -260,13 +260,13 @@ export class PlaneTool implements Tool {
     return [c.a, c.b, add3(c.b, scale3(up, h)), add3(c.a, scale3(up, h))];
   }
 
-  private faceFrame(face: Face, hit: Vec3): Frame {
-    return frameOnFace(face, hit, this.ctx.vp.cameraPosition());
+  private faceFrame(face: Face, hit: Vec3, n?: Vec3): Frame {
+    return frameOnFace(face, hit, this.ctx.vp.cameraPosition(), n);
   }
 
   /** Placement on a face, or null if the plane is already there. */
-  facePlacement(face: Face, hit: Vec3): Placement | null {
-    const frame = this.faceFrame(face, hit);
+  facePlacement(face: Face, hit: Vec3, n?: Vec3): Placement | null {
+    const frame = this.faceFrame(face, hit, n);
     if (coplanar(frame, this.ctx.doc.activePlane)) return null;
     return this.facePlacementFrom(face, hit, frame);
   }
@@ -299,7 +299,7 @@ export class PlaneTool implements Tool {
         return { frame, hinge: { kind: 'u' }, msg: 'Plane set to the shape', ghost: this.square(frame, origin, 40) };
       }
       case 'face':
-        return this.facePlacementFrom(t.face, t.p, this.faceFrame(t.face, t.p));
+        return this.facePlacementFrom(t.face, t.p, this.faceFrame(t.face, t.p, t.n));
       case 'axis':
         return null;
     }

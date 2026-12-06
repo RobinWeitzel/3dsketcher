@@ -1,13 +1,12 @@
-import { dist2, sub3, dot3, norm3, type Vec2, type Vec3 } from '../geom/vec';
-import { to2D, to3D, frameNormal, rayPlane, coplanar, planeDistance, type Frame } from '../geom/frame';
+import { dist2, sub3, type Vec2, type Vec3 } from '../geom/vec';
+import { to2D, to3D, rayPlane, coplanar, type Frame } from '../geom/frame';
 import { lineLine } from '../geom/curves';
 import { trim, fillet } from '../geom/ops';
-import { canExtrude, expand } from '../geom/entities';
+import { expand } from '../geom/entities';
 import { toPlane } from '../snap/snap';
-import { AddEntities, Batch, RemoveEntities, ReplaceEntities } from '../commands/commands';
+import { AddEntities, Batch, RemoveEntities } from '../commands/commands';
 import { newId, isDimension, type Entity, type Shape } from '../model/types';
 import { pickPoint, segmentsOf, planeForPoints, type Segment3 } from './pick';
-import { describe } from './edit';
 import { fmt, type PenEvent, type Tool, type ToolButton, type ToolContext } from './tool';
 
 /** Shape as a fresh entity on a given plane, inheriting layer/style from `like`. */
@@ -36,7 +35,7 @@ export class TrimTool implements Tool {
   deactivate() { this.cancel(); }
   cancel() { this.ctx.view.setHighlight(new Map()); this.ctx.overlay.clear(); }
   private target(px: Vec2) {
-    return this.ctx.view.pick(px, 14, (e) => !e.extrude && ['line', 'polyline', 'arc', 'circle'].includes(e.type));
+    return this.ctx.view.pick(px, 14, (e) => ['line', 'polyline', 'arc', 'circle'].includes(e.type));
   }
   hover(e: PenEvent) {
     const t = this.target(e.px);
@@ -163,81 +162,6 @@ export class FilletTool implements Tool {
   }
 }
 
-// ── Extrude ──────────────────────────────────────────────────────
-
-/** Tap a profile and drag along its normal to extrude it (tap only: type a depth). */
-export class ExtrudeTool implements Tool {
-  readonly id = 'extrude';
-  readonly name = 'Extrude';
-  private drag: { e: Entity; startPx: Vec2; anchor: Vec3; n: Vec3; t0: number; base: number; depth: number } | null = null;
-  constructor(private ctx: ToolContext) {}
-  hint() { return 'Tap a shape and drag to extrude it · tap without dragging to type the depth'; }
-  activate() {}
-  deactivate() { this.cancel(); }
-  cancel() { this.drag = null; this.ctx.view.clearPreview(); this.ctx.overlay.clear(); this.ctx.view.setHighlight(new Map()); }
-  private target(px: Vec2) { return this.ctx.view.pick(px, 14, canExtrude); }
-  hover(e: PenEvent) {
-    const t = this.target(e.px);
-    this.ctx.view.setHighlight(t ? new Map([[t.id, '#2563eb']]) : new Map());
-  }
-  /** Parameter along the normal line through `p` closest to the pen ray. */
-  private param(px: Vec2, p: Vec3, n: Vec3): number | null {
-    const r = this.ctx.vp.ray(px);
-    const w = sub3(p, r.origin);
-    const b = dot3(n, r.dir);
-    const den = 1 - b * b;
-    if (den < 0.02) return null;
-    return (b * dot3(w, r.dir) - dot3(w, n)) / den;
-  }
-  down(ev: PenEvent) {
-    const e = this.target(ev.px);
-    if (!e) return;
-    const r = this.ctx.vp.ray(ev.px);
-    const n = norm3(frameNormal(e.plane));
-    const anchor = rayPlane(e.plane, r.origin, r.dir) ?? e.plane.origin;
-    this.drag = { e, startPx: ev.px, anchor, n, t0: this.param(ev.px, anchor, n) ?? 0, base: e.extrude ?? 0, depth: e.extrude ?? 0 };
-  }
-  move(ev: PenEvent) {
-    const d = this.drag;
-    if (!d) { this.hover(ev); return; }
-    if (dist2(ev.px, d.startPx) < 8) return;
-    const t = this.param(ev.px, d.anchor, d.n);
-    let depth = t === null ? d.base - (ev.px[1] - d.startPx[1]) * this.ctx.vp.unitsPerPx(d.anchor) : d.base + (t - d.t0);
-    const k = this.ctx.snapSuspended() ? null : this.ctx.snap.pick3D(ev.px, 12);
-    if (k && k.id !== d.e.id) depth = planeDistance(d.e.plane, k.p);
-    else if (!this.ctx.snapSuspended()) {
-      const g = this.ctx.doc.settings.gridStep;
-      depth = Math.round(depth / g) * g;
-    }
-    d.depth = depth;
-    this.ctx.view.setPreviewEntities([{ ...d.e, extrude: depth || undefined }]);
-    this.ctx.overlay.set({
-      marker: k ? { at: k.p, kind: k.kind } : null,
-      labels: [{ at: d.anchor, text: `Extrude ${fmt(depth)}`, strong: true }],
-    });
-  }
-  up(ev: PenEvent) {
-    const d = this.drag;
-    this.drag = null;
-    this.ctx.view.clearPreview();
-    this.ctx.overlay.clear();
-    if (!d) return;
-    const ctx = this.ctx;
-    if (dist2(ev.px, d.startPx) < 8) {
-      void ctx.ui.askNumber('Extrude by', d.e.extrude ?? ctx.doc.settings.gridStep * 2, 'mm').then((v) => {
-        if (v == null) return;
-        const next = { ...d.e, extrude: v === 0 ? undefined : v };
-        ctx.run(new ReplaceEntities([d.e], [next]));
-        ctx.ui.chip(describe(next), [], 2500);
-      });
-      return;
-    }
-    const next = { ...d.e, extrude: d.depth === 0 ? undefined : d.depth };
-    ctx.run(new ReplaceEntities([d.e], [next]));
-    ctx.ui.chip(describe(next), [], 2500);
-  }
-}
-
 // ── Dimensions ───────────────────────────────────────────────────
 
 /**
@@ -318,7 +242,7 @@ export class DimensionTool implements Tool {
       // A circle/arc tapped on its rim (or a quadrant) gets a radial dimension.
       const k = ctx.snap.pick3D(ev.px, 14);
       const c = ctx.view.pick(ev.px, 12, (e) => e.type === 'circle' || e.type === 'arc');
-      if (c && (!k || (k.id === c.id && (k.kind === 'quadrant' || (!!c.extrude && k.kind === 'endpoint'))))) {
+      if (c && (!k || (k.id === c.id && k.kind === 'quadrant'))) {
         this.radial = c; ctx.ui.refreshContext(); this.hover(ev); return;
       }
       const p = pickPoint(ctx, ev.px);

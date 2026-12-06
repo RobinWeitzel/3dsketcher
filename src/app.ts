@@ -1,9 +1,11 @@
 import { SketchDocument } from './model/document';
-import { History, SetPlane, type Command } from './commands/commands';
+import { History, SetPlane, ReplaceEntities, type Command } from './commands/commands';
+import { regenerate } from './geom/features';
 import { DEFAULT_STYLE, newId, isDimension, type Shape, type Style, type Entity } from './model/types';
 import { expand } from './geom/entities';
 import { Viewport } from './view/viewport';
 import { EntityView } from './view/entityView';
+import { SolidView } from './view/solidView';
 import { PlaneView } from './view/planeView';
 import { Overlay } from './view/overlay';
 import { SnapEngine } from './snap/snap';
@@ -17,7 +19,8 @@ import { SmartPenTool } from './tools/smartPen';
 import { LineTool, RectTool, CircleTool, ArcTool, EraserTool, MeasureTool } from './tools/drawTools';
 import { PlaneTool } from './tools/planeTool';
 import { SelectTool } from './tools/selectTool';
-import { TrimTool, FilletTool, ExtrudeTool, DimensionTool } from './tools/modelTools';
+import { TrimTool, FilletTool, DimensionTool } from './tools/modelTools';
+import { ExtrudeTool } from './tools/extrudeTool';
 import { Exporter } from './io/export';
 
 export class App {
@@ -25,6 +28,7 @@ export class App {
   readonly history = new History(this.doc);
   readonly vp: Viewport;
   readonly view: EntityView;
+  readonly solid: SolidView;
   readonly overlay: Overlay;
   readonly snap: SnapEngine;
   readonly ctx: ToolContext;
@@ -46,6 +50,7 @@ export class App {
     new PlaneView(this.doc, this.vp);
     this.overlay = new Overlay(this.vp);
     this.view = new EntityView(this.doc, this.vp, this.overlay);
+    this.solid = new SolidView(this.doc, this.vp, this.view);
     this.snap = new SnapEngine(
       () => this.doc.visibleEntities().filter((e) => !isDimension(e)).flatMap(expand),
       (p) => this.vp.project(p),
@@ -54,6 +59,12 @@ export class App {
     this.doc.subscribe((c) => {
       if (c.type === 'settings' || c.type === 'reset') this.snap.settings = this.snapSettings();
       if (c.type === 'plane' || c.type === 'reset') this.snap.clearInference();
+    });
+
+    // Extrusions follow their sketch: edits to source curves update them in the same undo step.
+    this.history.setRegenerator((doc, changed) => {
+      const r = regenerate(doc.entities, changed);
+      return r.after.length ? new ReplaceEntities(r.before, r.after) : null;
     });
 
     this.ctx = this.makeContext();
@@ -101,6 +112,7 @@ export class App {
       history: app.history,
       vp: app.vp,
       view: app.view,
+      get solid() { return app.solid; },
       overlay: app.overlay,
       snap: app.snap,
       get ui() { return app.ui; },
@@ -199,7 +211,7 @@ export class App {
     const hit = this.view.pickFace(px);
     if (!hit) return false;
     const plane = this.tools.plane as PlaneTool;
-    const pl = plane.facePlacement(hit.face, hit.p);
+    const pl = plane.facePlacement(hit.face, hit.p, hit.normal);
     if (!pl) return false;
     this.tool.cancel();
     this.view.clearPreview();

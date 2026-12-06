@@ -13,7 +13,7 @@ export interface OverlayState {
   /** Screen-space polyline (e.g. a selection lasso), in canvas px. */
   lasso?: Vec2[];
   /** 3D polylines / polygons styled by CSS class (plane ghosts, gizmo parts). */
-  polys?: { pts: Vec3[]; closed?: boolean; cls: string }[];
+  polys?: { pts: Vec3[]; closed?: boolean; cls: string; holes?: Vec3[][] }[];
   /** Round handles. */
   knobs?: { at: Vec3; cls: string }[];
 }
@@ -66,6 +66,13 @@ export class Overlay {
         pts.push(q);
       }
       if (!ok || pts.length < 2) continue;
+      if (pl.holes?.length) {
+        // Filled area with holes: one path, even-odd fill.
+        const loops = [pts, ...pl.holes.map((h) => h.map((p) => this.vp.project(p)).filter(Boolean) as Vec2[])];
+        const d = loops.filter((l) => l.length > 2).map((l) => `M${l.map((p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' L')} Z`).join(' ');
+        parts.push(`<path class="${pl.cls}" fill-rule="evenodd" d="${d}"/>`);
+        continue;
+      }
       const attr = pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
       parts.push(pl.closed ? `<polygon class="${pl.cls}" points="${attr}"/>` : `<polyline class="${pl.cls}" points="${attr}"/>`);
     }

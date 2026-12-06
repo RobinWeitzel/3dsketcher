@@ -1,5 +1,6 @@
 import type { App } from '../app';
-import { dxf3D, dxfPlane } from './dxf';
+import { dxf3D, dxfPlane, toCad, type DxfInput } from './dxf';
+import { toStl } from '../geom/solid';
 import { entityPolylines } from '../view/entityView';
 import { dimGraphics } from '../geom/dims';
 import { to3D } from '../geom/frame';
@@ -10,8 +11,29 @@ const WEIGHT: Record<number, number> = { 1: 1, 2: 1.8, 3: 2.8 };
 export class Exporter {
   constructor(private app: App) {}
 
-  private input() {
-    return { entities: [...this.app.doc.entities.values()], layers: this.app.doc.layers };
+  private consumed(): Set<string> {
+    return new Set([...this.app.doc.entities.keys()].filter((id) => this.app.view.isConsumed(id)));
+  }
+
+  private input(): DxfInput {
+    const solid = this.app.solid;
+    solid.rebuild();
+    return {
+      entities: [...this.app.doc.entities.values()],
+      layers: this.app.doc.layers,
+      solid: solid.mesh.tris.length ? { edges: solid.analysis.creases, mesh: solid.mesh } : undefined,
+      consumed: this.consumed(),
+    };
+  }
+
+  /** The solid as an STL mesh (Z up, mm). */
+  stl() {
+    const solid = this.app.solid;
+    solid.rebuild();
+    if (!solid.mesh.tris.length) { this.app.ui.toast('There is no solid to export · extrude something first'); return; }
+    download(new Blob([toStl(solid.mesh, toCad)], { type: 'model/stl' }), `sketch-${stamp()}.stl`);
+    const open = solid.mesh.closed.some((c) => !c);
+    this.app.ui.toast(open ? 'Exported STL · thin walls are not closed and may not print' : 'Exported STL (Z up, mm)');
   }
 
   dxf3D() {
@@ -31,7 +53,16 @@ export class Exporter {
     const vp = this.app.vp;
     const w = Math.round(vp.width), h = Math.round(vp.height);
     const parts: string[] = [];
+    const consumed = this.consumed();
+    // Solids: crease edges and the outline of curved faces, as seen now.
+    const edges = this.app.solid.viewEdges();
+    if (edges.length) {
+      const d = edges.map(([a, b]) => [vp.project(a), vp.project(b)]).filter(([a, b]) => a && b)
+        .map(([a, b]) => `M${a![0].toFixed(1)} ${a![1].toFixed(1)}L${b![0].toFixed(1)} ${b![1].toFixed(1)}`).join('');
+      parts.push(`<path d="${d}" fill="none" stroke="#1f2937" stroke-width="1.8" stroke-linecap="round"/>`);
+    }
     for (const e of this.app.doc.visibleEntities()) {
+      if (e.type === 'extrusion' || consumed.has(e.id)) continue;
       const dim = isDimension(e);
       const color = dim ? '#475569' : e.style.color;
       const width = dim ? 0.9 : e.style.kind === 'solid' ? WEIGHT[e.style.weight] : 1;

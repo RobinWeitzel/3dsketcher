@@ -13,6 +13,7 @@ const ICONS: Record<string, IconNode> = {
   crosshair: L.Crosshair, chevron: L.ChevronDown, select: L.MousePointer2, trim: L.Scissors,
   fillet: L.SquareRoundCorner, extrude: L.ArrowUpFromLine, dimension: L.RulerDimensionLine, copy: L.Copy,
   mirror: L.FlipHorizontal2, array: L.Columns3, polar: L.Orbit, image: L.Image, solid: L.Shapes,
+  flip: L.ArrowDownUp, pencil: L.Pencil, cut: L.SquareMinus, through: L.MoveDown, symmetric: L.FoldVertical,
 };
 
 export function icon(name: string, size = 22): SVGElement {

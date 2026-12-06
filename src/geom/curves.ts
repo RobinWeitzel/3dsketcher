@@ -73,7 +73,8 @@ export function sampleShape(s: Shape): Vec2[] {
     case 'freehand': return s.pts;
     // Annotations are not geometry: drawn separately (see dims.ts).
     case 'dimLinear':
-    case 'dimRadial': return [];
+    case 'dimRadial':
+    case 'extrusion': return [];
   }
 }
 
@@ -92,7 +93,8 @@ export function shapePrims(s: Shape): Prim[] {
       return out;
     }
     case 'dimLinear':
-    case 'dimRadial': return [];
+    case 'dimRadial':
+    case 'extrusion': return [];
   }
 }
 

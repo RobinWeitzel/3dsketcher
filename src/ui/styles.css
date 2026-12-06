@@ -189,3 +189,10 @@ button { font: inherit; color: inherit; }
 .overlay .knob.blue { stroke: #2563eb; }
 .overlay .knob.orange { stroke: #ea580c; }
 .overlay .knob.hot { fill: #fde68a; }
+.keypad-choices { margin-bottom: 8px; }
+.keypad-choices .seg { width: 100%; display: flex; }
+.keypad-choices .seg button { flex: 1; }
+.overlay .ghost.cut { fill: rgba(220, 38, 38, 0.13); stroke: #dc2626; }
+.keypad .seg { display: flex; background: rgba(15, 23, 42, 0.05); border-radius: 10px; padding: 3px; gap: 3px; }
+.keypad .seg button { border: none; background: transparent; border-radius: 8px; height: 36px; padding: 0 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.keypad .seg button.active { background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); color: var(--accent); }

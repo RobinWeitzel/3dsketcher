@@ -4,9 +4,8 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import type { SketchDocument, Change } from '../model/document';
 import { isDimension, type Entity, type Shape, type Style } from '../model/types';
-import { sampleShape } from '../geom/curves';
 import { dimGraphics } from '../geom/dims';
-import { expand, strokes, isClosed } from '../geom/entities';
+import { expand, strokes } from '../geom/entities';
 import { Frame, to3D, planeDistance, frameNormal } from '../geom/frame';
 import { dot3, sub3, add3, scale3, type Vec2, type Vec3 } from '../geom/vec';
 import { entityFaces, rayFaces, type Face } from '../geom/faces';
@@ -19,7 +18,7 @@ const DIM_COLOR = '#475569';
 interface MatOpts { faded?: boolean; highlight?: string; preview?: boolean; hidden?: boolean; dim?: boolean }
 
 /** Shared LineMaterial cache keyed by visual state. Dashes are sized in screen pixels. */
-class Materials {
+export class Materials {
   private cache = new Map<string, LineMaterial>();
   private w = 1;
   private h = 1;
@@ -77,7 +76,7 @@ function segmentPositions(polys: Vec3[][]): number[] {
   return out;
 }
 
-function makeSegments(polys: Vec3[][], mat: LineMaterial): LineSegments2 {
+export function makeSegments(polys: Vec3[][], mat: LineMaterial): LineSegments2 {
   const g = new LineSegmentsGeometry();
   g.setPositions(segmentPositions(polys));
   const l = new LineSegments2(g, mat);
@@ -92,39 +91,11 @@ export function entityPolylines(e: Entity): Vec3[][] {
   return out;
 }
 
-/** Side and cap triangles of an extruded profile. */
-function extrusionGeometry(e: Entity): THREE.BufferGeometry | null {
-  if (!e.extrude) return null;
-  const prof = sampleShape(e);
-  if (prof.length < 2) return null;
-  const n = scale3(frameNormal(e.plane), e.extrude);
-  const pos: number[] = [];
-  const push = (...ps: Vec3[]) => { for (const p of ps) pos.push(p[0], p[1], p[2]); };
-  const base = prof.map((p) => to3D(e.plane, p));
-  const top = base.map((p) => add3(p, n));
-  for (let i = 1; i < base.length; i++) {
-    push(base[i - 1], base[i], top[i], base[i - 1], top[i], top[i - 1]);
-  }
-  if (isClosed(e)) {
-    const loop: Vec2[] = prof.slice(0, -1);
-    const tris = THREE.ShapeUtils.triangulateShape(loop.map((p) => new THREE.Vector2(p[0], p[1])), []);
-    for (const [a, b, c] of tris) {
-      push(base[a], base[b], base[c]);
-      push(top[a], top[b], top[c]);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.computeVertexNormals();
-  return g;
-}
-
 interface Item {
   e: Entity;
   group: THREE.Group;
   edges: LineSegments2;
   hidden: LineSegments2 | null;
-  faces: THREE.Mesh | null;
   polys: Vec3[][];
   /** Straight 3D edges (lines, polyline sides, extrusion edges). */
   segs: [Vec3, Vec3][];
@@ -137,17 +108,23 @@ interface Item {
 /**
  * Keeps three.js objects in sync with the document. Geometry behind the
  * active plane (seen from the camera) is faded, so you can focus on the
- * slice you are drawing on. Extrusions get faces depending on the view style.
+ * slice you are drawing on. Solids are drawn by SolidView; here an extrusion
+ * only has its outline, shown while highlighted (selected), and sketch curves
+ * used by an extrusion are hidden (they are part of the solid's drawing).
  */
 export class EntityView {
   readonly group = new THREE.Group();
   private previewGroup = new THREE.Group();
   private items = new Map<string, Item>();
-  private mats = new Materials();
+  readonly mats = new Materials();
+  /** Sketch curves used by extrusions. */
+  private consumed = new Set<string>();
+  /** Used curves shown anyway (Select ▸ Edit profile). */
+  private revealed = new Set<string>();
+  private solid: { pickFace(px: Vec2): { face: Face; p: Vec3; t: number; normal: Vec3 } | null; facesOf(id: string): Face[] } | null = null;
   private highlights = new Map<string, string>();
   private lastSide = 0;
   private dirty = true;
-  private faceMats: Record<'hidden' | 'shaded', THREE.Material>;
 
   constructor(private doc: SketchDocument, private vp: Viewport, private overlay: Overlay) {
     vp.scene.add(this.group, this.previewGroup);
@@ -155,11 +132,6 @@ export class EntityView {
     const dl = new THREE.DirectionalLight(0xffffff, 1.4);
     dl.position.set(0.5, 1, 0.8);
     vp.scene.add(dl);
-    const common = { side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 };
-    this.faceMats = {
-      hidden: new THREE.MeshBasicMaterial({ color: 0xfbfcfd, ...common }),
-      shaded: new THREE.MeshLambertMaterial({ color: 0xc7d2e2, ...common }),
-    };
     vp.onResize((w, h) => this.mats.resize(w, h));
     doc.subscribe((c) => this.onChange(c));
     vp.onFrame(() => {
@@ -173,6 +145,7 @@ export class EntityView {
     if (c.type === 'entities') {
       for (const e of c.removed) this.remove(e.id);
       for (const e of [...c.added, ...c.updated]) { this.remove(e.id); this.add(e); }
+      if ([...c.added, ...c.removed, ...c.updated].some((e) => e.type === 'extrusion')) this.updateConsumed();
       this.dirty = true;
       this.publishLabels();
     } else if (c.type === 'reset' || c.type === 'layers' || c.type === 'settings') {
@@ -186,6 +159,7 @@ export class EntityView {
   private rebuild() {
     for (const id of [...this.items.keys()]) this.remove(id);
     for (const e of this.doc.entities.values()) this.add(e);
+    this.updateConsumed();
     this.dirty = true;
     this.publishLabels();
   }
@@ -193,26 +167,20 @@ export class EntityView {
   private add(e: Entity) {
     const polys = entityPolylines(e);
     const group = new THREE.Group();
-    group.visible = this.doc.isVisible(e);
+    group.visible = this.shown(e);
     const edges = makeSegments(polys, this.mats.get(e.style, { dim: isDimension(e) }));
     edges.userData.id = e.id;
     group.add(edges);
     const viewStyle = this.doc.settings.viewStyle;
-    let faces: THREE.Mesh | null = null;
     let hidden: LineSegments2 | null = null;
-    if (viewStyle !== 'wire') {
-      const g = extrusionGeometry(e);
-      if (g) {
-        faces = new THREE.Mesh(g, this.faceMats[viewStyle]);
-        group.add(faces);
-      }
-    }
-    if (viewStyle === 'hidden' && !isDimension(e)) {
+    const feature = e.type === 'extrusion';
+    if (feature) { edges.visible = false; edges.renderOrder = 8; }
+    if (viewStyle === 'hidden' && !isDimension(e) && !feature) {
       hidden = makeSegments(polys, this.mats.get(e.style, { hidden: true }));
       hidden.renderOrder = 5;
       group.add(hidden);
     }
-    const item: Item = { e, group, edges, hidden, faces, polys, segs: straightEdges(e), solidFaces: entityFaces(e), min: 0, max: 0 };
+    const item: Item = { e, group, edges, hidden, polys, segs: straightEdges(e), solidFaces: entityFaces(e), min: 0, max: 0 };
     this.computeDistance(item);
     this.items.set(e.id, item);
     this.group.add(group);
@@ -224,7 +192,6 @@ export class EntityView {
     this.group.remove(it.group);
     it.edges.geometry.dispose();
     it.hidden?.geometry.dispose();
-    it.faces?.geometry.dispose();
     this.items.delete(id);
   }
 
@@ -248,7 +215,13 @@ export class EntityView {
     const eps = 0.5;
     for (const it of this.items.values()) {
       const behind = camSide > 0 ? it.max < -eps : it.min > eps;
-      it.edges.material = this.mats.get(it.e.style, { faded: behind, highlight: this.highlights.get(it.e.id), dim: isDimension(it.e) });
+      const hl = this.highlights.get(it.e.id);
+      if (it.e.type === 'extrusion') {
+        it.edges.material = this.mats.get({ ...it.e.style, weight: 3 }, { highlight: hl ?? '#2563eb' });
+        it.edges.visible = !!hl;
+        continue;
+      }
+      it.edges.material = this.mats.get(it.e.style, { faded: behind, highlight: hl, dim: isDimension(it.e) });
     }
   }
 
@@ -262,6 +235,30 @@ export class EntityView {
     }
     this.overlay.setStatic(labels);
   }
+
+  private updateConsumed() {
+    const next = new Set<string>();
+    for (const e of this.doc.entities.values()) if (e.type === 'extrusion') for (const s of e.sources) next.add(s);
+    this.consumed = next;
+    for (const it of this.items.values()) it.group.visible = this.shown(it.e);
+    this.dirty = true;
+  }
+
+  private shown(e: Entity): boolean {
+    return this.doc.isVisible(e) && (!this.consumed.has(e.id) || this.revealed.has(e.id));
+  }
+
+  /** Is this sketch curve part of an extrusion? */
+  isConsumed(id: string): boolean { return this.consumed.has(id); }
+
+  /** Show used sketch curves (e.g. to edit an extrusion's profile); empty to hide them again. */
+  reveal(ids: Iterable<string>) {
+    this.revealed = new Set(ids);
+    for (const it of this.items.values()) it.group.visible = this.shown(it.e);
+    this.dirty = true;
+  }
+
+  attachSolid(s: EntityView['solid']) { this.solid = s; }
 
   setHighlight(ids: Map<string, string>) {
     this.highlights = ids;
@@ -290,20 +287,22 @@ export class EntityView {
   }
 
   /** Nearest face of visible geometry under the pen. */
-  pickFace(screen: Vec2): { face: Face; p: Vec3; e: Entity } | null {
+  pickFace(screen: Vec2): { face: Face; p: Vec3; t: number; normal: Vec3 } | null {
     const r = this.vp.ray(screen);
-    let best: { face: Face; p: Vec3; e: Entity; t: number } | null = null;
+    let best: { face: Face; p: Vec3; t: number; normal: Vec3 } | null = this.solid?.pickFace(screen) ?? null;
     for (const it of this.items.values()) {
       if (!it.group.visible || !it.solidFaces.length) continue;
       const h = rayFaces(it.solidFaces, r.origin, r.dir);
-      if (h && (!best || h.t < best.t)) best = { ...h, e: it.e };
+      if (h && (!best || h.t < best.t - 1e-6)) best = h;
     }
     return best;
   }
 
-  /** Faces of one entity. */
+  /** Faces of one entity (solid faces for an extrusion). */
   facesOf(id: string): Face[] {
-    return this.items.get(id)?.solidFaces ?? [];
+    const it = this.items.get(id);
+    if (it?.e.type === 'extrusion') return this.solid?.facesOf(id) ?? [];
+    return it?.solidFaces ?? [];
   }
 
   /** Nearest straight edge within tolPx, with the point on it nearest the pen. */

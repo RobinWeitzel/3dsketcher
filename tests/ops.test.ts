@@ -1,3 +1,4 @@
+import { featuresFromCurves } from '../src/geom/features';
 import { describe, it, expect } from 'vitest';
 import { trim, fillet } from '../src/geom/ops';
 import { expand, mirrorEntity, rotateEntity, translateEntity } from '../src/geom/entities';
@@ -78,24 +79,15 @@ describe('entity transforms', () => {
     expect(to3D(m.plane, m.b)[0]).toBeCloseTo(30);
     expect(to3D(m.plane, m.a)[0]).toBeCloseTo(40);
   });
-  it('mirrored extrusion stays on the mirrored side', () => {
-    const e: Entity = { ...base, extrude: 20 };
-    const m = mirrorEntity(e, [0, 10, 0], [0, 1, 0]);
+  it('mirrored extrusion grows to the mirrored side', () => {
+    const rect: Entity = { ...base, type: 'polyline', pts: [[0, 0], [10, 0], [10, 5], [0, 5]], closed: true } as Entity;
+    const [f] = featuresFromCurves([rect], () => ({ id: 'f', layerId: base.layerId, style: base.style, plane: base.plane }), { type: 'depth', d: 7 });
+    const m = mirrorEntity(f, [0, 10, 0], [0, 1, 0]);
+    if (m.type !== 'extrusion') throw new Error();
     const parts = expand(m);
-    const top = parts[1];
-    if (top.type !== 'line') throw new Error();
-    expect(to3D(top.plane, top.a)[1]).toBeCloseTo(0);
-    const base2 = parts[0];
-    if (base2.type !== 'line') throw new Error();
-    expect(to3D(base2.plane, base2.a)[1]).toBeCloseTo(20);
+    const ys = parts.flatMap((p) => keyPoints(p).map((q) => to3D(p.plane, q.p)[1]));
+    expect(Math.min(...ys)).toBeCloseTo(13);
+    expect(Math.max(...ys)).toBeCloseTo(20);
   });
-  it('expands an extruded rectangle into profile, top and 4 edges', () => {
-    const rect: Entity = { ...base, type: 'polyline', pts: [[0, 0], [10, 0], [10, 5], [0, 5]], closed: true, extrude: 7 } as Entity;
-    const parts = expand(rect);
-    expect(parts.length).toBe(6);
-    const edge = parts[2];
-    if (edge.type !== 'line') throw new Error();
-    expect(to3D(edge.plane, edge.b)).toEqual([0, 7, 0].map((v) => v) as [number, number, number]);
-    expect(keyPoints(parts[1]).length).toBeGreaterThan(0);
-  });
+
 });

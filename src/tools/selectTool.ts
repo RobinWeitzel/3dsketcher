@@ -1,9 +1,10 @@
 import { dist2, sub3, scale3, dist3, fromAngle, add2, sub2, angle2, dot2, norm2, perp2, type Vec2, type Vec3 } from '../geom/vec';
 import { to3D, to2D, frameNormal, projectToPlane, rayPlane, coplanar } from '../geom/frame';
 import { arcSweep, arcFrom3Points } from '../geom/curves';
-import { translateEntity, rotateEntity, mirrorEntity, canExtrude } from '../geom/entities';
+import { translateEntity, rotateEntity, mirrorEntity } from '../geom/entities';
+import { featuresFromCurves, isProfileCurve, cloneWithIds, withSources, flipExtent, describeExtrusion } from '../geom/features';
 import { AddEntities, RemoveEntities, ReplaceEntities } from '../commands/commands';
-import { newId, isDimension, type Entity } from '../model/types';
+import { newId, isDimension, type Entity, type ExtrusionEntity, type Extent } from '../model/types';
 import { pickPoint, segmentUnder, mirrorPlaneFromSegment } from './pick';
 import { describe, editSize, hasEditableSize } from './edit';
 import { fmt, type PenEvent, type Tool, type ToolButton, type ToolContext } from './tool';
@@ -162,12 +163,12 @@ export class SelectTool implements Tool {
       const other = best ? this.ctx.view.pick(ev.px, Math.max(bd - 1, 0.5), (x) => x.id !== one.id) : null;
       if (best && !other) { this.drag = { kind: 'handle', e: one, h: best, cur: one }; return; }
     }
-    const hit = this.ctx.view.pick(ev.px, 14);
+    const hit = this.ctx.view.pick(ev.px, 14) ?? this.featureUnder(ev.px);
     if (hit) {
       const k = this.ctx.snap.pick3D(ev.px, 14);
       const raw = this.ctx.hit(ev.px);
       const grab = projectToPlane(this.ctx.doc.activePlane, k ? k.p : raw ? raw.p3 : this.ctx.doc.activePlane.origin);
-      const ents = this.selection.has(hit.id) ? this.selected() : [...this.selected(), hit];
+      const ents = withSources(this.selection.has(hit.id) ? this.selected() : [...this.selected(), hit], this.ctx.doc.entities);
       this.drag = { kind: 'move', startPx: ev.px, grab, ents, delta: [0, 0, 0], tapped: hit };
       return;
     }
@@ -259,7 +260,7 @@ export class SelectTool implements Tool {
 
   private modeTap(px: Vec2) {
     const ctx = this.ctx;
-    const sel = this.selected();
+    const sel = withSources(this.selected(), ctx.doc.entities);
     if (this.mode === 'mirror') {
       const e = ctx.view.pick(px, 14, (x) => x.type === 'line' || x.type === 'polyline');
       const seg = e ? segmentUnder(ctx, e, px) : null;
@@ -284,7 +285,7 @@ export class SelectTool implements Tool {
       void ctx.ui.askNumber('Number of copies', 3, '×').then((n) => {
         if (!n || n < 1) return;
         const copies: Entity[] = [];
-        for (let i = 1; i <= Math.round(n); i++) for (const e of sel) copies.push({ ...translateEntity(e, scale3(step, i)), id: newId() });
+        for (let i = 1; i <= Math.round(n); i++) copies.push(...cloneWithIds(sel.map((e) => translateEntity(e, scale3(step, i))), newId));
         ctx.run(new AddEntities(copies));
         ctx.ui.toast(Math.round(n) === 1 ? '1 copy added' : `${Math.round(n)} copies added`);
       });
@@ -298,7 +299,7 @@ export class SelectTool implements Tool {
         if (!n || n < 2) return;
         const N = Math.round(n);
         const copies: Entity[] = [];
-        for (let i = 1; i < N; i++) for (const e of sel) copies.push({ ...rotateEntity(e, p.p, axis, (i * 2 * Math.PI) / N), id: newId() });
+        for (let i = 1; i < N; i++) copies.push(...cloneWithIds(sel.map((e) => rotateEntity(e, p.p, axis, (i * 2 * Math.PI) / N)), newId));
         ctx.run(new AddEntities(copies));
         ctx.ui.toast(`Circular array of ${N}`);
       });
@@ -316,10 +317,49 @@ export class SelectTool implements Tool {
     }
   }
 
+  /** The newest feature owning the solid face under the pen. */
+  private featureUnder(px: Vec2): Entity | null {
+    const fh = this.ctx.solid.pickFace(px);
+    const owners = fh?.face.owners ?? [];
+    for (let i = owners.length - 1; i >= 0; i--) {
+      const e = this.ctx.doc.entities.get(owners[i]);
+      if (e && this.ctx.doc.isVisible(e)) return e;
+    }
+    return null;
+  }
+
+  private featureActions(f: ExtrusionEntity): ToolButton[] {
+    const ctx = this.ctx;
+    const change = (fn: (x: ExtrusionEntity) => ExtrusionEntity) => {
+      const cur = ctx.doc.entities.get(f.id);
+      if (!cur || cur.type !== 'extrusion') return;
+      const next = fn(cur);
+      ctx.run(new ReplaceEntities([cur], [next]));
+      ctx.ui.chip(describeExtrusion(next), [], 2500);
+    };
+    const x = f.extent;
+    const out: ToolButton[] = [
+      { id: 'flip', label: 'Flip', icon: 'flip', run: () => change((e) => ({ ...e, extent: flipExtent(e.extent) })) },
+    ];
+    if (f.closed) out.push({ id: 'op', label: f.op === 'cut' ? 'Make add' : 'Make cut', icon: 'cut', run: () => change((e) => ({ ...e, op: e.op === 'cut' ? 'add' : 'cut', extent: flipExtent(e.extent) })) });
+    out.push(x.type === 'symmetric'
+      ? { id: 'sym', label: 'One side', icon: 'symmetric', run: () => change((e) => ({ ...e, extent: { type: 'depth', d: e.extent.type === 'symmetric' ? e.extent.d : 10 } })) }
+      : { id: 'sym', label: 'Symmetric', icon: 'symmetric', run: () => change((e) => ({ ...e, extent: { type: 'symmetric', d: e.extent.type === 'depth' ? Math.abs(e.extent.d) : 20 } })) });
+    if (f.closed && x.type !== 'throughAll') out.push({ id: 'through', label: 'Through all', icon: 'through', run: () => change((e) => ({ ...e, extent: { type: 'throughAll', dir: e.extent.type === 'depth' && e.extent.d < 0 ? -1 : 1 } as Extent })) });
+    if (f.sources.length) out.push({ id: 'profile', label: 'Edit profile', icon: 'pencil', run: () => {
+      ctx.view.reveal(f.sources);
+      this.selection.clear();
+      for (const s of f.sources) if (ctx.doc.entities.has(s)) this.selection.add(s);
+      this.afterSelectionChange();
+      ctx.ui.toast('Profile shown · reshape it and the solid follows');
+    } });
+    return out;
+  }
+
   private applyMirror(sel: Entity[], p: Vec3, n: Vec3) {
     const mirrored = sel.map((e) => mirrorEntity(e, p, n));
     if (this.keepOriginal) {
-      const copies = mirrored.map((e) => ({ ...e, id: newId() }));
+      const copies = cloneWithIds(mirrored, newId);
       this.ctx.run(new AddEntities(copies));
     } else {
       this.ctx.run(new ReplaceEntities(sel, mirrored));
@@ -355,10 +395,12 @@ export class SelectTool implements Tool {
       { id: 'copy', label: 'Copy', icon: 'copy', run: () => {
         // Copies offset by two grid steps along the plane's u axis; drag to place.
         const off = scale3(ctx.doc.activePlane.x, ctx.doc.settings.gridStep * 2);
-        const copies = sel.map((e) => ({ ...translateEntity(e, off), id: newId() }));
+        const picked = new Set(sel.map((e) => e.id));
+        const copies = cloneWithIds(withSources(sel, ctx.doc.entities).map((e) => translateEntity(e, off)), newId);
         ctx.run(new AddEntities(copies));
         this.selection.clear();
-        for (const c of copies) this.selection.add(c.id);
+        const all = withSources(sel, ctx.doc.entities);
+        copies.forEach((c, i) => { if (picked.has(all[i].id)) this.selection.add(c.id); });
         this.afterSelectionChange();
         ctx.ui.toast('Copied · drag to place');
       } },
@@ -377,12 +419,22 @@ export class SelectTool implements Tool {
         ctx.run(new ReplaceEntities(geo, geo.map((e) => ({ ...e, style: ctx.style() }) as Entity)));
       } });
     }
-    const ext = sel.filter(canExtrude);
-    if (ext.length) {
+    const feats = sel.filter((e): e is ExtrusionEntity => e.type === 'extrusion');
+    if (feats.length === 1 && sel.length === 1) out.push(...this.featureActions(feats[0]));
+    const ext = sel.filter(isProfileCurve);
+    if (ext.length && !feats.length) {
       out.push({ id: 'extrude', label: 'Extrude', icon: 'extrude', run: async () => {
-        const v = await ctx.ui.askNumber('Extrude by', ext[0].extrude ?? ctx.doc.settings.gridStep * 2, 'mm');
-        if (v == null) return;
-        ctx.run(new ReplaceEntities(ext, ext.map((e) => ({ ...e, extrude: v === 0 ? undefined : v }) as Entity)));
+        const r = await ctx.ui.askNumberWith('Extrude by', ctx.doc.settings.gridStep * 2, 'mm', [
+          { key: 'mode', options: [['one', 'One side'], ['symmetric', 'Symmetric']], value: 'one' },
+        ]);
+        if (!r || r.value === 0) return;
+        const extent: Extent = r.choices.mode === 'symmetric' ? { type: 'symmetric', d: Math.abs(r.value) } : { type: 'depth', d: r.value };
+        const made = featuresFromCurves(ext, (plane) => ({ id: newId(), layerId: ctx.doc.activeLayerId, style: ctx.style(), plane }), extent);
+        if (!made.length) { ctx.ui.toast('Nothing to extrude'); return; }
+        ctx.run(new AddEntities(made));
+        this.selection.clear();
+        made.forEach((f) => this.selection.add(f.id));
+        this.afterSelectionChange();
       } });
     }
     out.push(

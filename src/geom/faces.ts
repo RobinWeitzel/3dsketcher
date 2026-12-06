@@ -28,15 +28,10 @@ export interface Face {
   axis?: { p: Vec3; d: Vec3 };
   /** Plane of the profile the face was extruded from. */
   base?: Frame;
-}
-
-function signedArea(pts: Vec2[]): number {
-  let a = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i], q = pts[(i + 1) % pts.length];
-    a += p[0] * q[1] - q[0] * p[1];
-  }
-  return a / 2;
+  /** Hole loops of a flat face. */
+  holes?: Vec3[][];
+  /** Features whose triangles make up this face (solids). */
+  owners?: string[];
 }
 
 function profile(e: Entity): { pts: Vec2[]; closed: boolean; straight: boolean } | null {
@@ -61,48 +56,13 @@ function capTris(loop2: Vec2[], loop3: Vec3[]): Vec3[] {
   return out;
 }
 
-/** All faces of one entity. */
+/** Faces of one sketch entity: the inside of a closed shape. Solids get their faces from the evaluated mesh (geom/solid.ts). */
 export function entityFaces(e: Entity): Face[] {
-  if (isDimension(e)) return [];
+  if (isDimension(e) || e.type === 'extrusion') return [];
   const prof = profile(e);
-  if (!prof || prof.pts.length < 2) return [];
-  const { pts, closed, straight } = prof;
-  const f = e.plane;
-  const n = frameNormal(f);
-  const base = pts.map((p) => to3D(f, p));
-  const out: Face[] = [];
-
-  if (!e.extrude) {
-    if (closed && pts.length >= 3) {
-      out.push({ entityId: e.id, kind: 'profile', outline: base, tris: capTris(pts, base), normal: n, outward: false, base: f });
-    }
-    return out;
-  }
-
-  const up = scale3(n, Math.sign(e.extrude));
-  const top = base.map((p) => add3(p, scale3(n, e.extrude!)));
-  const area = closed ? signedArea(pts) : 0;
-  const axis = e.type === 'circle' || e.type === 'arc' ? { p: to3D(f, e.c), d: up } : undefined;
-  const count = closed ? pts.length : pts.length - 1;
-  for (let i = 0; i < count; i++) {
-    const j = (i + 1) % pts.length;
-    const t: Vec2 = [pts[j][0] - pts[i][0], pts[j][1] - pts[i][1]];
-    if (Math.hypot(t[0], t[1]) < 1e-9) continue;
-    // Counter-clockwise loops have the outside on the right of the travel direction.
-    const o: Vec2 = area > 0 ? [t[1], -t[0]] : [-t[1], t[0]];
-    const normal = norm3(add3(scale3(f.x, o[0]), scale3(f.y, o[1])));
-    out.push({
-      entityId: e.id, kind: straight ? 'side' : 'curved',
-      outline: [base[i], base[j], top[j], top[i]],
-      tris: [base[i], base[j], top[j], base[i], top[j], top[i]],
-      normal, outward: closed, up, axis, base: f,
-    });
-  }
-  if (closed && pts.length >= 3) {
-    out.push({ entityId: e.id, kind: 'cap', outline: base, tris: capTris(pts, base), normal: scale3(up, -1), outward: true, base: f });
-    out.push({ entityId: e.id, kind: 'cap', outline: top, tris: capTris(pts, top), normal: up, outward: true, base: f });
-  }
-  return out;
+  if (!prof || !prof.closed || prof.pts.length < 3) return [];
+  const base = prof.pts.map((p) => to3D(e.plane, p));
+  return [{ entityId: e.id, kind: 'profile', outline: base, tris: capTris(prof.pts, base), normal: frameNormal(e.plane), outward: false, base: e.plane }];
 }
 
 /** Ray–triangle intersection (both sides). Returns the ray parameter. */
@@ -123,15 +83,18 @@ export function rayTriangle(o: Vec3, d: Vec3, a: Vec3, b: Vec3, c: Vec3): number
 }
 
 /** Nearest face hit by a ray. */
-export function rayFaces(faces: Iterable<Face>, o: Vec3, d: Vec3): { face: Face; p: Vec3; t: number } | null {
-  let best: { face: Face; p: Vec3; t: number } | null = null;
+export function rayFaces(faces: Iterable<Face>, o: Vec3, d: Vec3): { face: Face; p: Vec3; t: number; normal: Vec3 } | null {
+  let best: { face: Face; p: Vec3; t: number; normal: Vec3 } | null = null;
   for (const face of faces) {
     const tr = face.tris;
     for (let i = 0; i + 2 < tr.length; i += 3) {
       const t = rayTriangle(o, d, tr[i], tr[i + 1], tr[i + 2]);
-      if (t !== null && (!best || t < best.t)) best = { face, p: add3(o, scale3(d, t)), t };
+      if (t !== null && (!best || t < best.t)) {
+        best = { face, p: add3(o, scale3(d, t)), t, normal: norm3(cross3(sub3(tr[i + 1], tr[i]), sub3(tr[i + 2], tr[i]))) };
+      }
     }
   }
+  if (best && dot3(best.normal, best.face.normal) < 0) best.normal = scale3(best.normal, -1);
   return best;
 }
 
@@ -157,13 +120,21 @@ export function nearestEdge(loop: Vec3[], p: Vec3): [Vec3, Vec3] {
   return best;
 }
 
-/** True if a→b (either direction) is one of the outline's edges. */
+function distToSeg(p: Vec3, a: Vec3, b: Vec3): number {
+  const ab = sub3(b, a);
+  const l2 = dot3(ab, ab);
+  const t = l2 > 0 ? Math.max(0, Math.min(1, dot3(sub3(p, a), ab) / l2)) : 0;
+  return dist3(p, add3(a, scale3(ab, t)));
+}
+
+/** True if the segment a→b lies along the outline (its ends and middle are on outline edges). */
 export function outlineHasEdge(loop: Vec3[], a: Vec3, b: Vec3, tol = 1e-3): boolean {
-  for (let i = 0; i < loop.length; i++) {
-    const p = loop[i], q = loop[(i + 1) % loop.length];
-    if ((dist3(p, a) < tol && dist3(q, b) < tol) || (dist3(p, b) < tol && dist3(q, a) < tol)) return true;
-  }
-  return false;
+  const on = (p: Vec3) => {
+    for (let i = 0; i < loop.length; i++) if (distToSeg(p, loop[i], loop[(i + 1) % loop.length]) < tol) return true;
+    return false;
+  };
+  const m = scale3(add3(a, b), 0.5);
+  return on(a) && on(b) && on(m);
 }
 
 function radial(axis: { p: Vec3; d: Vec3 }, p: Vec3): Vec3 | null {
@@ -177,8 +148,8 @@ function radial(axis: { p: Vec3; d: Vec3 }, p: Vec3): Vec3 | null {
  * the camera. Curved faces give the tangent plane at the hit point. The grid
  * is lined up with the face's edges, origin on the corner nearest the hit.
  */
-export function frameOnFace(face: Face, hit: Vec3, cam: Vec3): Frame {
-  let n = face.normal;
+export function frameOnFace(face: Face, hit: Vec3, cam: Vec3, hitNormal?: Vec3): Frame {
+  let n = face.kind === 'curved' && hitNormal ? hitNormal : face.normal;
   let origin: Vec3;
   let dir: Vec3 | undefined = face.up;
   if (face.kind === 'curved') {
